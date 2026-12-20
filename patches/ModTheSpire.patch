@@ -1,0 +1,16 @@
+diff --git a/src/main/java/com/evacipated/cardcrawl/modthespire/steam/SteamWorkshop.java b/src/main/java/com/evacipated/cardcrawl/modthespire/steam/SteamWorkshop.java
+index c7e3626..041727a 100644
+--- a/src/main/java/com/evacipated/cardcrawl/modthespire/steam/SteamWorkshop.java
++++ b/src/main/java/com/evacipated/cardcrawl/modthespire/steam/SteamWorkshop.java
+@@ -15,6 +15,11 @@ public class SteamWorkshop
+ 
+     public static void main(String[] args)
+     {
++        // Apotheosis supplies its own fixed mod list. Empty UGC requests can hang.
++        if ("1".equals(System.getenv("APO_STEAM"))) {
++            System.out.println("false");
++            return;
++        }
+         try {
+             try {
+                 SteamAPI.loadLibraries();

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Apotheosis · 星轨 · 16–32 px</title>
+  <path fill="#101d2a" d="M5,0H27L32,5V27L27,32H5L0,27V5Z"/>
+  <path fill="#1b3949" stroke="#eab868" stroke-width="1.5" d="M6,1.5H26L30.5,6V26L26,30.5H6L1.5,26V6Z"/>
+  <path fill="#ffda75" d="M16,3L25,23L28,26H18L19.5,24L16,13L12.5,24L14,26H4L7,23Z"/>
+  <path fill="#fff4c1" d="M16,3V9L9,24L4,26L7,23Z"/>
+  <path fill="#cf7427" d="M16,3L25,23L28,26L23,24L16,9Z"/>
+  <path fill="#102131" d="M2,25Q12,14 25,12V18Q14,18 2,25Z"/>
+  <path fill="#67f5e0" d="M2,25Q12,14 25,12V15Q14,17 2,25Z"/>
+  <path fill="#edfff2" d="M24,7L25.5,12.5L30,14L25.5,15.5L24,21L22.5,15.5L18,14L22.5,12.5Z"/>
+</svg>

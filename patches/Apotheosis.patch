@@ -1,0 +1,1419 @@
+diff --git a/.gitignore b/.gitignore
+index 2595761..42b3bef 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -16,3 +16,4 @@ engine/python/sts_env/_native*.pyd
+ /engine/dist/
+ # The search's checkpoints, downloaded from the Releases page (README.md).
+ /models/torch/*.pt
++/bridge-steam/
+diff --git a/java/bridge-mod/src/selfsts/bridge/Advisor.java b/java/bridge-mod/src/selfsts/bridge/Advisor.java
+index b168e63..6f71353 100644
+--- a/java/bridge-mod/src/selfsts/bridge/Advisor.java
++++ b/java/bridge-mod/src/selfsts/bridge/Advisor.java
+@@ -107,6 +107,48 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
+   /** Who plays: the agent (true) or the human (false). Written by the hotkey alone, on the game's thread. */
+   public static volatile boolean autoplay = !"off".equalsIgnoreCase(System.getProperty(AUTOPLAY_PROPERTY, "on"));
+   private static int key = Input.Keys.P;
++  static volatile boolean hintsEnabled = true;
++  static volatile long lastHintSeq = -1;
++  static volatile int controlSeq;
++  private static int controlFloor = -1;
++  private static final String controlsPath = System.getenv("APO_CONTROL_LOG");
++
++  // Record every toggle, even if two presses fall between state polls.
++  static void recordControl(String key) {
++    int seq = ++controlSeq;
++    if (controlsPath == null) return;
++    try {
++      JsonObject event = new JsonObject();
++      event.addProperty("seq", seq);
++      event.addProperty("time_ms", System.currentTimeMillis());
++      event.addProperty("key", key);
++      event.addProperty("floor", controlFloor);
++      event.addProperty("autoplay", autoplay);
++      event.addProperty("hints_enabled", hintsEnabled);
++      event.addProperty("advisor_seq", latest == null ? -1 : latest.seq);
++      java.nio.file.Files.write(java.nio.file.Paths.get(controlsPath),
++          (event.toString() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8),
++          java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
++    } catch (Exception | LinkageError e) {
++      System.err.println("[Apo] control log unavailable: " + e);
++    }
++  }
++
++  static boolean hintsHidden() {
++    return !autoplay && !hintsEnabled;
++  }
++
++  static void toggleControl() {
++    autoplay = !autoplay;
++    recordControl("P");
++  }
++
++  static void toggleHints() {
++    if (!autoplay) {
++      hintsEnabled = !hintsEnabled;
++      recordControl("F");
++    }
++  }
+   static String keyName = "P";
+   /** The log panel's key ({@link LogPanel}; {@code -Dselfsts.log.key}, default {@code L}) and whether it is shown. */
+   public static final String LOG_KEY_PROPERTY = "selfsts.log.key";
+@@ -328,6 +370,10 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
+       }
+       if (o.has("deck")) {
+         p.deck = DeckPanel.Style.parse(o.get("deck"));
++        if (p.deck != null) {
++          p.deck.titleHint = "   " + deckKeyName.replace("[", "[[")
++              + ("1".equals(System.getenv("APO_ZH")) ? " 隐藏" : ": hide");
++        }
+       }
+       if (o.has("style")) {
+         JsonObject s = o.getAsJsonObject("style");
+@@ -435,18 +481,24 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
+     }
+     List<HudOverlay.Line> out = new ArrayList<>();
+     HudOverlay.Line title = new HudOverlay.Line();
+-    title.texts.add(autoplay ? "Autoplay" : "You play");
++    boolean zh = "1".equals(System.getenv("APO_ZH"));
++    title.texts.add(zh ? (autoplay ? "自动游玩" : "玩家操作") : (autoplay ? "Autoplay" : "You play"));
+     title.colors.add(autoplay ? "title" : "adv");
+-    title.texts.add("   " + keyName + (autoplay ? ": take over" : ": autoplay"));
++    title.texts.add("   " + keyName + (zh ? (autoplay ? " 接管" : " 自动") : (autoplay ? ": take over" : ": autoplay")));
+     title.colors.add("dim");
+     float d = delay;
+-    if (d >= 0.0F) {
+-      title.texts.add("   [ ]: delay " + delayText(d));
++    if (!autoplay) {
++      title.texts.add(zh ? (hintsEnabled ? "   F 隐藏提示" : "   F 显示提示")
++                         : (hintsEnabled ? "   F: hide hints" : "   F: show hints"));
++      title.colors.add(hintsEnabled ? "dim" : "title");
++    } else if (d >= 0.0F) {
++      title.texts.add((zh ? "   [ ] 间隔 " : "   [ ]: delay ") + delayText(d));
+       title.colors.add("dim");
+     }
+     out.add(title);
+-    if (p.lines != null && p.auto == autoplay) {
++    if (!hintsHidden() && p.lines != null && p.auto == autoplay) {
+       out.addAll(p.lines);
++      if (!autoplay && !p.lines.isEmpty()) lastHintSeq = p.seq;
+     }
+     return out;
+   }
+@@ -486,8 +538,11 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
+     try {
+       boolean inRun = CardCrawlGame.mode == CardCrawlGame.GameMode.GAMEPLAY && AbstractDungeon.player != null
+           && CardCrawlGame.dungeon != null && AbstractDungeon.currMapNode != null;
++      if (inRun) controlFloor = AbstractDungeon.floorNum;
+       if (inRun && live() && Gdx.input.isKeyJustPressed(key)) {
+-        autoplay = !autoplay;
++        toggleControl();
++      } else if (inRun && live() && Gdx.input.isKeyJustPressed(Input.Keys.F)) {
++        toggleHints();
+       }
+       if (inRun && live() && Gdx.input.isKeyJustPressed(logKey)) {
+         logShown = !logShown;
+@@ -513,11 +568,12 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
+         referenceSet = true;
+         visible = false;
+       }
+-      if (!referenceSet || print != reference || !stands(p)) {
++      if (hintsHidden() || !referenceSet || print != reference || !stands(p)) {
+         visible = false;
+         return;
+       }
+       resolve(p);
++      if (!spots.isEmpty() || !cardSpots.isEmpty()) lastHintSeq = p.seq;
+       if (!visible) {
+         visible = true;
+         visibleSince = System.nanoTime();
+diff --git a/java/bridge-mod/src/selfsts/bridge/DeckPanel.java b/java/bridge-mod/src/selfsts/bridge/DeckPanel.java
+index 3960e6d..e806bbc 100644
+--- a/java/bridge-mod/src/selfsts/bridge/DeckPanel.java
++++ b/java/bridge-mod/src/selfsts/bridge/DeckPanel.java
+@@ -76,6 +76,7 @@ public final class DeckPanel {
+     /** How an upgraded card is told: 3 its whole name in green and bold, 2 in green, 1 its plus sign alone, 0 not at all. */
+     public int upgraded = 3;
+     public String title = "Deck";
++    public String titleHint = "";
+     public int rows;
+     /** The tints of a rare and an uncommon card's name (hex RRGGBB). */
+     public String rare = "f1d27c";
+@@ -348,7 +349,7 @@ public final class DeckPanel {
+       c.text = st.title.replace("[", "[[");
+       c.color = "gold";
+       c.bold = true;
+-      c.tail = " " + cards;
++      c.tail = " " + cards + st.titleHint;
+       out.add(c);
+     }
+     for (Entry e : entries) {
+@@ -450,7 +451,7 @@ public final class DeckPanel {
+     l.cells.addAll(cells.subList(0, shown));
+     if (l.hidden > 0) {
+       Cell more = new Cell();
+-      more.text = "+" + l.hidden + " more";
++      more.text = "1".equals(System.getenv("APO_ZH")) ? "另有 " + l.hidden + " 张" : "+" + l.hidden + " more";
+       more.color = "dim";
+       measure(more, m);
+       l.cells.add(more);
+diff --git a/java/bridge-mod/src/selfsts/bridge/HudOverlay.java b/java/bridge-mod/src/selfsts/bridge/HudOverlay.java
+index bfbdf54..cbb9180 100644
+--- a/java/bridge-mod/src/selfsts/bridge/HudOverlay.java
++++ b/java/bridge-mod/src/selfsts/bridge/HudOverlay.java
+@@ -579,7 +579,7 @@ public class HudOverlay implements RenderSubscriber {
+     // right: the HUD's text panel, the deck panel's column below it.
+     float top = Math.min(Settings.HEIGHT * 0.85F, Settings.HEIGHT - 160.0F * s);
+     float leftAnchor = logBox == null ? top : logBox.y - 20.0F * s;
+-    if (wAge <= HIDE_NANOS) {
++    if (!Advisor.hintsHidden() && wAge <= HIDE_NANOS) {
+       leftAnchor = renderW(sb, wp, wAge > STALE_NANOS, leftAnchor, header, text) - 20.0F * s;
+     }
+     if (advLines != null) {
+@@ -587,7 +587,7 @@ public class HudOverlay implements RenderSubscriber {
+     }
+     float anchor = top;
+     rightBoxes.clear();
+-    if (age <= HIDE_NANOS) {
++    if (!Advisor.hintsHidden() && age <= HIDE_NANOS) {
+       anchor = renderLines(sb, lines, age > STALE_NANOS, anchor, header, text, hudWidth, now, false) - 20.0F * s;
+     }
+     // The deck panel last: it takes the room the others leave.
+@@ -720,7 +720,7 @@ public class HudOverlay implements RenderSubscriber {
+     if (lp.drawn.isEmpty()) {
+       return;
+     }
+-    String hint = "   " + Advisor.logKeyName + ": hide";
++    String hint = "   " + Advisor.logKeyName + ("1".equals(System.getenv("APO_ZH")) ? " 隐藏" : ": hide");
+     float titleW = lp.title == null ? 0.0F
+         : FontHelper.getWidth(header, drawable(header, lp.title), 1.0F) + FontHelper.getWidth(text, hint, 1.0F);
+     float winCol = lp.winW > 0.0F ? gap + lp.winW + lp.winGap + lp.changeW : 0.0F;
+@@ -1108,7 +1108,7 @@ public class HudOverlay implements RenderSubscriber {
+     float a = stale ? 0.7F : 1.0F;
+     scratch.set(stale ? DIM : Settings.CREAM_COLOR);
+     scratch.a = a;
+-    String lab = wp.label + " ";
++    String lab = "1".equals(System.getenv("APO_ZH")) ? "胜率 " : wp.label + " ";
+     float rowTop = l.midY + 0.5F * header.getCapHeight();  // the value centred on the row's middle
+     FontHelper.renderFontLeftTopAligned(sb, header, lab, l.textX, rowTop, scratch);
+     scratch.set(stale ? DIM : Settings.GOLD_COLOR);
+diff --git a/java/bridge-mod/src/selfsts/bridge/RngStatePatch.java b/java/bridge-mod/src/selfsts/bridge/RngStatePatch.java
+index e155e43..3502a41 100644
+--- a/java/bridge-mod/src/selfsts/bridge/RngStatePatch.java
++++ b/java/bridge-mod/src/selfsts/bridge/RngStatePatch.java
+@@ -147,6 +147,9 @@ public class RngStatePatch {
+     }
+     mod.put("souls", SoulsReport.pending());
+     mod.put("autoplay", Advisor.autoplay);
++    mod.put("hints_enabled", Advisor.hintsEnabled);
++    mod.put("last_hint_seq", Advisor.lastHintSeq);
++    mod.put("control_seq", Advisor.controlSeq);
+     float delay = Advisor.delay;
+     if (delay >= 0.0F) {
+       mod.put("delay", (double) delay);  // the autoplay's delay (version 22: Advisor's [ and ] keys)
+diff --git a/python/sts_bridge/advisor.py b/python/sts_bridge/advisor.py
+index 8e8d796..e47a395 100644
+--- a/python/sts_bridge/advisor.py
++++ b/python/sts_bridge/advisor.py
+@@ -76,6 +76,7 @@ from pathlib import Path
+ import numpy as np
+ 
+ from .hud import Sender, describe
++from .overlay_text import chinese, ui
+ from .recover import decision_index
+ 
+ # The bridge mod's version with the advisor (``selfsts.autoplay``, the hotkey, the marks).
+@@ -428,6 +429,8 @@ class Advisor:
+             self._style()
+         except Exception:  # noqa: BLE001 - the display must never stop the run
+             pass
++        from .decision_journal import Journal
++        self.journal = Journal(out, self.log)
+         self.records = open(Path(out) / "advisor.ndjson", "a", buffering=1) if out else None
+         self.rec: dict | None = None  # the recommendation at the current decision
+         self.log_rows: list[dict] = []  # the log panel's rows (`rooms`)
+@@ -486,7 +489,7 @@ class Advisor:
+             adv["deck"] = {"scale": float(self.style["deck_scale"]), "min_scale": float(self.style["deck_min_scale"]),
+                            "sort": self.style["deck_sort"], "upgraded": self.style["deck_upgraded"],
+                            # (The mod keeps 24 characters of the title; a longer one would only weigh on the datagram.)
+-                           "title": (self.style["deck_title"] or "")[:24] or None, "rows": int(self.style["deck_rows"]),
++                           "title": "牌组" if chinese() else (self.style["deck_title"] or "")[:24] or None, "rows": int(self.style["deck_rows"]),
+                            "rare": self.style["deck_rare"], "uncommon": self.style["deck_uncommon"],
+                            "intents": self.style["deck_intents"]}
+         adv.pop("log", None)
+@@ -499,7 +502,7 @@ class Advisor:
+                 if rows and lines > 2 * int(self.style["log_lines"]):
+                     break
+                 rows.insert(0, row)
+-            adv["log"] = {"rows": rows, "title": self.style["log_title"] or None,
++            adv["log"] = {"rows": rows, "title": "近期记录" if chinese() else self.style["log_title"] or None,
+                           "max_lines": int(self.style["log_lines"]), "width": float(self.style["log_width"]),
+                           "on_screens": bool(self.style["log_on_screens"]),
+                           **({"y": float(self.style["log_y"])} if self.style["log_y"] is not None else {})}
+@@ -646,15 +649,16 @@ class Advisor:
+             return lines
+         from .winif import pct as win_pct
+ 
++        win = ui("win", "胜率")
+         for o, (rank, text) in zip(rec["options"], rec["shown"]):
+             if rank >= 3:
+                 continue
+             line = [["" if rank == 0 else "or ", "dim"], [o["label"], "adv" if rank == 0 else "text"], [f"  {text}", "dim"]]
+             if o.get("win") is not None:
+-                line.append([f"   win {win_pct(o['win'])}", "win"])
++                line.append([f"   {win} {win_pct(o['win'])}", "win"])
+             lines.append(line)
+         if rec.get("free_kill") and lines:
+-            lines[0].append(["  (free kill)", "dim"])
++            lines[0].append([ui("  (free kill)", "  （可斩杀）"), "dim"])
+         return lines
+ 
+     def _recommend(self, sh, gs: dict, kind: str, cands, command, eng) -> dict | None:
+@@ -697,6 +701,13 @@ class Advisor:
+         # percent as text, for the lines made again when the win rates arrive: `_wins`, `_lines`.)
+         rec = {"decision": decision_index(sh), "kind": kind, "floor": gs.get("floor"), "top": top, "options": options,
+                "marks": marks, "mark_actions": mark_actions, "shown": shown, "free_kill": top != net_top}
++        rec["policy_top"] = net_top
++        if self.journal.stream:
++            try:
++                from .decision_journal import distribution
++                rec["distribution"] = distribution(p, mask, cands, gs, kind, eng)
++            except Exception as exc:
++                self.log(f"candidate record skipped: {exc}")
+         rec["lines"] = self._lines(rec)
+         return rec
+ 
+@@ -720,8 +731,8 @@ class Advisor:
+         state)."""
+         self.auto, self.rec = False, None
+         self._send({"auto": False, "lost": True, "marks": [],
+-                    "lines": [[["Lost track of the game", "bad"]], [[why[:80], "dim"]],
+-                              [[tail or "The network plays and suggests no more this run", "dim"]]]})
++                    "lines": [[[ui("Lost track of the game", "游戏状态同步中断"), "bad"]], [[why[:80], "dim"]],
++                              [[tail or ui("The network plays and suggests no more this run", "本局已停止自动游玩和决策提示"), "dim"]]]})
+ 
+     def found(self) -> None:
+         """The agent follows the game again (the shadow adopted the game's state: `sts_bridge.recover`): the next payload
+@@ -743,6 +754,7 @@ class Advisor:
+             self.sender.close()
+         if self.records is not None:
+             self.records.close()
++        self.journal.close()
+ 
+ 
+ def win_of(job: dict, net) -> dict | None:
+diff --git a/python/sts_bridge/agent.py b/python/sts_bridge/agent.py
+index a3b1c0e..fdb1c64 100644
+--- a/python/sts_bridge/agent.py
++++ b/python/sts_bridge/agent.py
+@@ -21,6 +21,7 @@ import traceback
+ from collections import Counter
+ from pathlib import Path
+ 
++from .overlay_text import ui
+ from .search_torch import SearchFailed  # (torch-free: the full search's stop, `search_torch` module docs)
+ 
+ 
+@@ -88,7 +89,7 @@ RECOVER_POLLS = 30
+ SETTLE_POLLS = 20
+ # The advisor panel's last line while the agent is lost and asks the game for its state (`advisor.Advisor.lost`): the
+ # game answers at a moment it can report (a human may stand in an event or a shop for minutes).
+-ASKING = "Waiting for the game to report its state, to follow it again"
++ASKING = ui("Waiting for the game to report its state, to follow it again", "正在等待游戏返回状态以恢复同步")
+ # Why the agent asks for the game's state at a screen where it says no loss (`_play`'s `advise`: `PEEK_SCREENS`), and the
+ # two of those screens that can be a decision of the game's own, where alone it asks (the others, a deck, pile or
+ # settings view, are a look and nothing else: the mod says nothing under them, and a request there would only be
+@@ -581,7 +582,7 @@ def run_shadow(job: dict, link: Link) -> dict:
+     if policy == "net":
+         # G4: the trained network, greedy (``Net.greedy``'s tie rule: notes/design.md), in
+         # numpy, under the env config its run trained with (``agent.json``).
+-        from .net import Net, model_files
++        from .net import Net, model_files, greedy_action
+ 
+         net = Net.load(job["model"])
+         meta = json.loads(model_files(job["model"])[0].read_text())
+@@ -593,8 +594,24 @@ def run_shadow(job: dict, link: Link) -> dict:
+                     "why": f"the job's class {job['character']} is not the network's ({exported}: its agent.json's "
+                            "env_config.sts.character)"}
+ 
++        import os as _local_os
++        alternate = int(_local_os.getenv("APO_VARIANT","0")) if _local_os.getenv("APO_SESSION") else 0
+         def choose(sh) -> int:
+-            return int(net.greedy(sh.observation(), sh.mask()))
++            nonlocal alternate
++            if alternate and sh.replica_state()["run"]["floor"] >= int(_local_os.environ["APO_VARIANT_FLOOR"]):
++                mask = sh.mask()
++                legal = np.flatnonzero(mask)
++                if len(legal)>1:
++                    scores = net.logits(sh.observation(),mask)
++                    sh._journal_scores = scores
++                    ranked = legal[np.argsort(-scores[legal],kind="stable")]
++                    pick = int(ranked[min(alternate,len(ranked)-1)])
++                    link.log(f"active SL: variation {alternate}, alternate legal action {pick}")
++                    alternate = 0
++                    sh._journal_variant = True
++                    return pick
++            sh._journal_scores = net.logits(sh.observation(), sh.mask())
++            return int(greedy_action(sh._journal_scores))
+ 
+         logits = net.logits
+     else:
+@@ -1798,10 +1815,13 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                 nxt = poll(lost_frames())  # (lost: the recovery's poll, which a mod of version 21 always answers)
+             if nxt is None:
+                 return report("the game closed stdin")
+-            if "error" in nxt or not nxt.get("in_game", True) or "game_state" not in nxt:
+-                # `wait` refused or the run left (the main menu): nothing more to follow.
++            if "error" in nxt:
++                return report("advisor command refused: " + str(nxt["error"]), **{"class": "advisor"})
++            if nxt.get("in_game") is False:
+                 return report("the game left the run while you played" + (f" (the agent had lost track: {lost})" if lost else ""),
+                               **{"class": "manual"})
++            if not nxt.get("game_state"):
++                return report("advisor received no game state", **{"class": "advisor"})
+             if not unexplained(sh.replica, nxt):  # the game stands at this decision
+                 strange = 0
+                 msg = nxt
+@@ -1885,10 +1905,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                 rec, note = adv.rec, None
+                 label = describe(steps_[0][2], kind, gs, eng) if gs is not None else None
+                 if rec and rec["options"] and rec["top"] != steps_[0][0] and eng["room"]["phase"] != "COMBAT":
+-                    note = [["Network: ", "dim"], [rec["options"][0]["label"], "adv"], [f" {pct(rec['options'][0]['p'])}", "dim"]]
++                    note = [[ui("Network: ", "AI 建议："), "dim"], [rec["options"][0]["label"], "adv"], [f" {pct(rec['options'][0]['p'])}", "dim"]]
+                     if kind == "MAP" and label:
+                         note = [[label, "gold"], [". ", "text"]] + note
+                 for n, (a, masked, x, _, override) in enumerate(steps_):
++                    adv.journal.human(adv.rec, gs, nxt["game_state"], a, x, kind)
+                     adv.played(a, x, label if n == 0 else None)
+                     if masked:
+                         link.log(f"advisor: you played {x!r} at decision {decision_index(sh)} (floor {eng['run']['floor']}), "
+@@ -1951,6 +1972,27 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+         nonlocal msg
+         polls, said = 0, None
+         human = adv is not None and not autoplay(msg)  # a human has held the run since the load
++        if not human and (job.get("resume") or {}).get("floor")==51:
++            import os as _os
++            if _os.getenv("APO_PERSONAL_RANDOM")=="1":
++                for _ in range(24):
++                    gs=(msg or {}).get("game_state") or {}
++                    ss=gs.get("screen_state") or {}
++                    if gs.get("screen_type")=="GAME_OVER":
++                        link.log("personal: reached game over, waiting for unlock screens")
++                        link.pace(24)
++                        return {"ok": bool(ss.get("victory")), "outcome":"VICTORY" if ss.get("victory") else "DEATH",
++                                "floor":51,"hp":gs.get("current_hp"),"inputs":0,"decisions":0}
++                    if gs.get("floor")!=51 or ss.get("event_id")!="Spire Heart":
++                        break
++                    cmds=msg.get("available_commands",[])
++                    cmd="choose 0" if "choose" in cmds and len(gs.get("choice_list") or [])==1 else "wait 30"
++                    link.log("personal: continuing heart dialog "+cmd)
++                    link.pace(0.8)
++                    link.send(cmd)
++                    msg=link.recv()
++                    if not msg:
++                        return {"ok":False,"why":"game closed during summary"}
+ 
+         def given_up(rep: dict) -> dict:
+             """The attach given up (``rep``, the run's result): returned at once while nobody holds the run; under a
+@@ -1960,7 +2002,7 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+             if not human:
+                 return rep
+             link.log(f"attach: the bot cannot join this run ({rep.get('why')}): play on, the run is reported when it ends")
+-            adv.lost(str(rep.get("why")), "The bot cannot join this run: play on")
++            adv.lost(str(rep.get("why")), ui("The bot cannot join this run: play on", "AI 无法接管本局，请继续手动操作"))
+             while True:
+                 nxt = poll(30)
+                 if nxt is None or "error" in nxt or not nxt.get("in_game", True) or "game_state" not in nxt \
+@@ -1989,8 +2031,10 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                         said = where
+                         link.log(f"attach: the game shows {where}, which the bot cannot read yet: waiting while you "
+                                  "play; the bot takes over at the next decision it can read")
+-                        adv.mode(False, [[["Joining the resumed run", "bad"]], [[f"The bot cannot read this screen yet ({where})", "dim"]],
+-                                         [["Play it (P gives it to you): the bot takes over at the next decision it can read", "dim"]]])
++                        adv.mode(False, [[[ui("Joining the resumed run", "正在恢复对局"), "bad"]],
++                                         [[ui(f"The bot cannot read this screen yet ({where})", "AI 暂时无法识别当前界面"), "dim"]],
++                                         [[ui("Play it (P gives it to you): the bot takes over at the next decision it can read",
++                                              "按 P 接管并手动操作，AI 将在下一个可识别的决策点接手"), "dim"]]])
+             if rq.stopped:
+                 return given_up({"ok": False, "class": "attach", "why": f"the game's state could not be adopted "
+                                  f"({recover.MAX_FAILURES} failures in a row: recover.ndjson)", **rq.result(sh)})
+@@ -2043,6 +2087,8 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+     relost = None  # why the agent is still lost after an adoption that did not explain the game (`_Adopted`)
+     confirm_auto = False  # the next step of the env's own is the first after an adoption under the human's hand
+     probed = -1  # the decision of the last request under autoplay (`probe`: once a decision)
++    from .continuity import repair_hint, at_repair_point
++    repair_point = repair_hint(job)
+     if joined is not None:
+         # The resumed run joined (`attach_adopt`): the loop starts at the adopted decision as after any adoption (its
+         # `_Adopted` branch below): the env's auto chain there sent and checked, by the human's rules while a human
+@@ -2166,6 +2212,9 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                     link.send(cmd)
+                     pace.sent()
+                     msg = link.recv()
++                    if shown and shown.get("screen_type") == "BOSS_REWARD" and not in_hand:
++                        from .continuity import repair_overlay
++                        msg = repair_overlay(shown, cmd, msg, link)
+                     if msg is None:
+                         return report("the game closed stdin", input=x, command=cmd)
+                 refused = None
+@@ -2266,6 +2315,75 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                     return fail(f"the game refused {cmd!r}: {msg['error']}", input=x, command=cmd, diffs=diffs)
+                 if diffs and in_hand and last:
+                     diffs = []  # (`advise` reads the message against the replica itself)
++                # Canonical import only handles page one of some events.
++                # Never change the event decision; only dismiss a sole exit.
++                if diffs and not by_human and not in_hand and recovery=="always":
++                    live=msg.get("game_state") or {}
++                    labels=live.get("choice_list") or []
++                    if (live.get("screen_type")=="EVENT" and len(labels)==1
++                            and labels[0].strip().lower() in ("离开","leave")
++                            and "choose" in msg.get("available_commands",[])
++                            and not live.get("combat_state") and live.get("selfsts",{}).get("autoplay")):
++                        link.log("event recovery: dismissing sole Leave after decision")
++                        link.pace(0.5)
++                        link.send("choose 0")
++                        msg=link.recv()
++                        if msg and "proceed" in msg.get("available_commands",[]) and (msg.get("game_state") or {}).get("screen_type")!="MAP":
++                            link.pace(0.5)
++                            link.send("proceed")
++                            msg=link.recv()
++                        if msg is None: return report("closed after event exit")
++                # The Library may sample a different 20-card pool in a partially
++                # unlocked profile. Finish this mandatory choice before attaching.
++                if (diffs and not by_human and not in_hand and recovery=="always"
++                        and sh.replica.kind=="GRID_SELECT" and (shown.get("screen_state") or {}).get("event_id")=="The Library"
++                        and any(d.startswith("grid:") for d in diffs)):
++                    live=msg.get("game_state") or {}
++                    grid=live.get("screen_state") or {}
++                    ids=[c.get("id") for c in grid.get("cards",[])]
++                    if (live.get("screen_type")=="GRID" and len(ids)==20 and grid.get("num_cards")==1
++                            and not any(grid.get(k) for k in ("for_upgrade","for_purge","for_transform"))
++                            and "choose" in msg.get("available_commands",[])):
++                        priority=("Offering","Impervious","Disarm","Shockwave","Shrug It Off","Pommel Strike")
++                        idx=next((ids.index(c) for c in priority if c in ids),0)
++                        link.log(f"Library: live pool fallback {ids[idx]}")
++                        link.send(f"choose {idx}")
++                        msg=link.recv()
++                        for _ in range(4):
++                            if not msg or "error" in msg: break
++                            state=msg.get("game_state") or {}
++                            if state.get("screen_type")=="MAP": break
++                            commands=msg.get("available_commands",[])
++                            if state.get("screen_type")=="EVENT" and "choose" in commands and len(state.get("choice_list") or [])==1:
++                                follow="choose 0"
++                            elif "proceed" in commands:
++                                follow="proceed"
++                            else: follow="wait 24"
++                            link.pace(0.5)
++                            link.send(follow)
++                            msg=link.recv()
++                        if msg is None: return report("closed after Library choice")
++                # Personal unlock pools can differ from the simulator's generated cards.
++                # The canonical reader cannot attach during a suspended discovery action.
++                if diffs and not in_hand and not by_human and recovery == "always" and sh.replica.kind == "CARD_CHOICE":
++                    import os as _os
++                    live = msg.get("game_state") or {}
++                    choices = (live.get("screen_state") or {}).get("cards") or []
++                    if (_os.getenv("APO_PROFILE") and live.get("combat_state") and live.get("screen_type") == "CARD_REWARD"
++                            and choices and all(d.startswith("card reward:") for d in diffs)):
++                        ids = [card.get("id") for card in choices]
++                        priority = ["Shockwave","Impervious","Offering","Battle Trance","Shrug It Off","Flame Barrier"]
++                        index = next((ids.index(card) for card in priority if card in ids),0)
++                        link.log(f"personal: suspended card choice {ids}, live fallback {index}")
++                        link.send(f"choose {index}")
++                        msg = link.recv()
++                        if msg is None:
++                            return report("closed after live choice")
++                        if "error" not in msg:
++                            link.send("wait 24")
++                            msg = link.recv()
++                            if msg is None:
++                                return report("closed after live choice wait")
+                 if diffs:
+                     soul_only = soul_failed and all(d.startswith("card cost") for d in diffs)
+                     why = f"divergence: The Courier's restock not resynced: {courier_failed}" if courier_failed else \
+@@ -2312,6 +2430,30 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+ 
+                     result.update(final_act=True, keys=_keys_held(st),
+                                   heart_killed=result["outcome"] == "VICTORY" and heart_killed(st))
++                # In personal runs the act-three engine stops at the *start* of
++                # Spire Heart's dialogue. Let the game record its own win first.
++                import os as _os
++                if (_os.getenv("APO_PERSONAL_RANDOM") == "1" and not in_hand
++                        and result["outcome"] == "VICTORY" and st["run"]["act"] == 3):
++                    for _ in range(14):
++                        gs = (msg or {}).get("game_state") or {}
++                        if gs.get("screen_type") == "GAME_OVER":
++                            link.log("personal: victory screen reached")
++                            link.pace(22)
++                            break
++                        cmds = (msg or {}).get("available_commands", [])
++                        if gs.get("screen_type") != "EVENT" or gs.get("floor",0)<50:
++                            break
++                        if "choose" in cmds and len(gs.get("choice_list") or [])==1:
++                            command="choose 0"
++                        elif "proceed" in cmds:
++                            command="proceed"
++                        else:
++                            command="wait 30"
++                        link.pace(0.8)
++                        link.log("personal: resolving Spire Heart: "+command)
++                        link.send(command)
++                        msg=link.recv()
+                 return result
+             if wtrack is not None and tracked != decision_index(sh):
+                 point = wtrack.decision(sh)  # (a map selection screen's W, a turn start's V; reads the shadow only, never raises)
+@@ -2340,15 +2482,22 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                     continue
+             in_hand = False
+             d = decision_index(sh)
+-            if (check_every and d % check_every == 0 or adopt_every and d % adopt_every == 0) and d != probed:
++            refresh = (repair_point and recovery=="always" and rq is not None and not rq.stopped
++                       and at_repair_point(repair_point,msg))
++            if (refresh or check_every and d % check_every == 0 or adopt_every and d % adopt_every == 0) and d != probed:
+                 # (Under autoplay, the shadow and the game in step: the mod's state checked or adopted. Once a decision.)
+                 probed = d
+-                got = probe(d, bool(check_every and d % check_every == 0), bool(adopt_every and d % adopt_every == 0))
++                if refresh:
++                    link.log(f"recovery: requesting fresh game state at {repair_point['screen']} on floor {repair_point['floor']}")
++                    repair_point = {}
++                got = probe(d, bool(check_every and d % check_every == 0), bool(refresh or adopt_every and d % adopt_every == 0))
+                 if got is not None:
+                     return got
+                 if adv is not None and not autoplay(msg):
+                     pending = []  # (the key pressed during the probe's polls: the decision is the human's)
+                     continue
++            sh._journal_variant = False
++            sh._journal_scores = None
+             n_rec = len(player.records) if player is not None else 0
+             thought = time.monotonic()
+             try:
+@@ -2392,6 +2541,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+             if hud is not None:
+                 hud.decision(sh, msg, a, took["chosen"] if took is not None else None,
+                              search=player.hud() if player is not None else None)
++            if adv is not None and adv.net is not None:
++                source = ("free_kill" if took else "search" if searched else
++                          "sl_variant" if getattr(sh, "_journal_variant", False) else "policy")
++                adv.journal.automatic(sh,msg,a,source,adv.net)
++                sh._journal_variant = False
+             action_start = sh.replica.step  # the replica has applied every input so far
+             sh.step(a)
+             pending = sh.take_inputs()
+diff --git a/python/sts_bridge/gamedir.py b/python/sts_bridge/gamedir.py
+index 4e05516..1a6b57e 100644
+--- a/python/sts_bridge/gamedir.py
++++ b/python/sts_bridge/gamedir.py
+@@ -398,6 +398,8 @@ def profile_prefs(profile: dict, final_act: bool, screen_shake: bool = False) ->
+     act's overlay on ``STSPlayer`` when ``final_act`` (module docs), and the game's screen shake on only with
+     ``screen_shake`` (`SCREEN_SHAKE`; the profile's pin stays on the base file, as for the final act)."""
+     prefs = {name: {k: str(v) for k, v in entries.items()} for name, entries in profile["prefs"].items()}
++    if os.environ.get("APO_ZH") == "1":
++        prefs["STSGameplaySettings"]["LANGUAGE"] = "ZHS"
+     if final_act:
+         clash = {k: prefs["STSPlayer"][k] for k in FINAL_ACT_PREFS if k in prefs["STSPlayer"]}
+         if clash:
+@@ -493,6 +495,8 @@ def prepare(game: Path, files: GameFiles, agent_command: str, *, check_jar: bool
+     for d in ("saves", "runs", *PREFS_DIRS):
+         shutil.rmtree(game / d, ignore_errors=True)
+     prefs = profile_prefs(profile, final_act, screen_shake)
++    if os.environ.get("APO_PROFILE"):
++        prefs.update(json.loads(Path(os.environ["APO_PROFILE"]).read_text("utf8")))
+     for d in PREFS_DIRS:
+         (game / d).mkdir()
+         for name, entries in prefs.items():
+diff --git a/python/sts_bridge/hud.py b/python/sts_bridge/hud.py
+index 7eba23b..b807e70 100644
+--- a/python/sts_bridge/hud.py
++++ b/python/sts_bridge/hud.py
+@@ -52,6 +52,7 @@ import numpy as np
+ 
+ from .estimate import COPIES, FIGHT, GOALS, RUN, RUNIC_DOME, TURN, Client, det_seeds, goal_of, recoverable, snapshot
+ from .recover import decision_index
++from .overlay_text import ROOMS_AND_ACTIONS, chinese, ui
+ from .take import detect, free_kill, passed_up  # noqa: F401 - also this module's names (tests, tools)
+ 
+ FLOOR, DECISION_KIND = 3, 0
+@@ -93,27 +94,33 @@ def _target(gs: dict, t: int) -> str:
+ 
+ def _map_node(ss: dict, k: int) -> str:
+     if ss.get("boss_available"):
+-        return "Boss"
++        return ui("Boss", "首领")
+     node = _at(ss.get("next_nodes"), k) or {}
+     name = MAP_SYMBOLS.get(node.get("symbol"), clean(node.get("symbol") or "Node"))
++    if chinese():
++        name = ROOMS_AND_ACTIONS.get(name, name)
+     cur = ss.get("current_node")
+     x = node.get("x")
+     if x is None:
+         return name
+     if not cur or cur.get("y", -1) < 0:
+-        return f"{name} (col {x})"
++        return ui(f"{name} (col {x})", f"{name}（列 {x}）")
+     cx = cur.get("x", x)
++    if chinese():
++        return f"{name}（{'左' if x < cx else '右' if x > cx else '直行'}）"
+     return f"{name} ({'left' if x < cx else 'right' if x > cx else 'ahead'})"
+ 
+ 
+ def _reward(item: dict) -> str:
+     t = item.get("reward_type", "")
+     if t in ("GOLD", "STOLEN_GOLD"):
+-        return f"{item.get('gold', '?')} gold"
++        return f"{item.get('gold', '?')} " + ui("gold", "金币")
+     if t == "RELIC":
+         return _name(item.get("relic"))
+     if t == "POTION":
+         return _name(item.get("potion"))
++    if chinese():
++        return {"CARD": "卡牌奖励", "EMERALD_KEY": "绿宝石钥匙", "SAPPHIRE_KEY": "蓝宝石钥匙"}.get(t, "奖励")
+     return REWARDS.get(t, clean(t.replace("_", " ").title()))
+ 
+ 
+@@ -128,11 +135,11 @@ def _shop_item(slot: int, eng: dict, ss: dict) -> str:
+     elif slot < n_cards + n_relics + n_potions:
+         item = _at(ss.get("potions"), slot - n_cards - n_relics)
+     else:
+-        return "Remove a card"
++        return ui("Remove a card", "移除卡牌")
+     if not item:
+-        return f"Shop item {slot}"
++        return ui(f"Shop item {slot}", f"商店物品 {slot}")
+     price = item.get("price")
+-    return _name(item) + (f" ({price}g)" if price is not None else "")
++    return _name(item) + (ui(f" ({price}g)", f"（{price} 金币）") if price is not None else "")
+ 
+ 
+ def describe(inp: str, kind: str, gs: dict, eng=None) -> str:
+@@ -140,7 +147,11 @@ def describe(inp: str, kind: str, gs: dict, eng=None) -> str:
+     ``gs`` (CommunicationMod's ``game_state``); ``eng`` (the canonical state, or a function giving
+     it) is read at the shop only. Falls back to the input itself, never raises."""
+     try:
+-        return _describe(inp, kind, gs or {}, eng)
++        label = _describe(inp, kind, gs or {}, eng)
++        if chinese():
++            return {"Talk": "交谈", "Proceed": "继续", "Confirm": "确认", "Cancel": "取消",
++                    "Skip": "跳过", "Leave": "离开"}.get(label, label)
++        return label
+     except Exception:  # noqa: BLE001 - a label must never stop the bridge
+         return clean(inp)
+ 
+@@ -153,30 +164,32 @@ def _describe(inp: str, kind: str, gs: dict, eng) -> str:
+     cs = gs.get("combat_state") or {}
+     ss = gs.get("screen_state") or {}
+     if verb == "end":
+-        return "End turn"
++        return ui("End turn", "结束回合")
+     if verb == "play":
+-        name = _name(_at(cs.get("hand"), int(tok[1])), "Card")
++        name = _name(_at(cs.get("hand"), int(tok[1])), ui("Card", "卡牌"))
+         return name + ("" if tok[2] == "tn" else _target(gs, int(tok[2][1:])))
+     if verb == "potion":
+-        name = _name(_at(gs.get("potions"), int(tok[1])), "Potion")
++        name = _name(_at(gs.get("potions"), int(tok[1])), ui("Potion", "药水"))
+         return name + ("" if tok[2] == "tn" else _target(gs, int(tok[2][1:])))
+     if verb == "discard_potion":
+-        return "Discard " + _name(_at(gs.get("potions"), int(tok[1])), "potion")
++        return ui("Discard ", "丢弃 ") + _name(_at(gs.get("potions"), int(tok[1])), ui("potion", "药水"))
+     if verb == "confirm":
+-        return "Confirm" if kind in ("HAND_SELECT", "GRID_SELECT", "DECK_SELECT") else "Proceed"
++        return ui("Confirm", "确认") if kind in ("HAND_SELECT", "GRID_SELECT", "DECK_SELECT") else ui("Proceed", "继续")
+     if verb == "skip":
+-        return {"HAND_SELECT": "Cancel", "GRID_SELECT": "Cancel", "DECK_SELECT": "Cancel", "SHOP": "Leave"}.get(kind, "Skip")
++        if kind in ("HAND_SELECT", "GRID_SELECT", "DECK_SELECT"):
++            return ui("Cancel", "取消")
++        return ui("Leave", "离开") if kind == "SHOP" else ui("Skip", "跳过")
+     if verb == "pick":
+         i = int(tok[2])
+         if tok[1] == "hand":
+-            return _name(_at(cs.get("hand"), i), "Card")
+-        return _name(_at(ss.get("cards"), i), "Card")
++            return _name(_at(cs.get("hand"), i), ui("Card", "卡牌"))
++        return _name(_at(ss.get("cards"), i), ui("Card", "卡牌"))
+     if verb != "opt":
+         return clean(inp)
+     st = gs.get("screen_type")
+     i = int(tok[1])
+     if kind == "MATCH_GAME":
+-        return "Flip a card"
++        return ui("Flip a card", "翻牌")
+     if kind == "SHOP" and st == "SHOP_SCREEN":
+         return _shop_item(i, eng() if callable(eng) else eng, ss)
+     cmd = to_command(inp, kind, eng if not callable(eng) else None, gs) if kind != "SHOP" else f"choose {i}"
+@@ -185,21 +198,22 @@ def _describe(inp: str, kind: str, gs: dict, eng) -> str:
+         return _map_node(ss, k)
+     if st == "CARD_REWARD":
+         card = _at(ss.get("cards"), k)
+-        return ("Take " + _name(card)) if card else "Singing Bowl"
++        return (ui("Take ", "选择 ") + _name(card)) if card else ui("Singing Bowl", "歌唱碗")
+     if st == "COMBAT_REWARD":
+         return _reward(_at(ss.get("rewards"), k) or {})
+     if st == "BOSS_REWARD":
+-        return _name(_at(ss.get("relics"), k), "Boss relic")
++        return _name(_at(ss.get("relics"), k), ui("Boss relic", "首领遗物"))
+     if st == "SHOP_ROOM":
+-        return "Open the shop"
++        return ui("Open the shop", "进入商店")
+     if st == "REST":
+-        return clean(str(_at(ss.get("rest_options"), k) or "Campfire").title())
++        action = clean(str(_at(ss.get("rest_options"), k) or "Campfire").title())
++        return ROOMS_AND_ACTIONS.get(action, action) if chinese() else action
+     if st == "CHEST":
+-        return "Open the chest"
++        return ui("Open the chest", "打开宝箱")
+     if st == "EVENT":
+         for o in ss.get("options") or []:
+             if o.get("choice_index") == k:
+-                return clean(o.get("label") or o.get("text") or f"Option {k}")
++                return clean(o.get("label") or o.get("text") or ui(f"Option {k}", f"选项 {k}"))
+     choice = _at(gs.get("choice_list"), k)
+     return clean(str(choice).capitalize()) if choice is not None else clean(inp)
+ 
+@@ -257,56 +271,74 @@ def _odds(est: dict) -> list[list[str]]:
+     (a run estimate's cuts drop the longest copies, the winners first: the value is then low)."""
+     p, n, cut = est["p"], est.get("n") or 0, est.get("cut") or 0
+     if cut and 4 * cut >= n + cut:
+-        return [[_pct(p), "dim"], [f" n={n}", "dim"]]
++        return [[_pct(p), "dim"], [ui(f" n={n}", f" 样本 {n}"), "dim"]]
+     return [[_pct(p), _odds_color(p)]]
+ 
+ 
++def _note(est: dict) -> str:
++    note = est.get("note") or "..."
++    if chinese():
++        return {"n/a": "暂无数据", "n/a (Runic Dome)": "无法估算（符文圆顶）"}.get(note, note)
++    return note
++
++
+ def panel(view: dict, now: float) -> list[list[list[str]]]:
+     """The panel's lines, each a list of ``[text, colour]`` segments (``title``, ``text``, ``gold``,
+     ``good``, ``bad``, ``dim``: the overlay's colours), from the HUD's ``view``."""
+     lines = [[[view.get("title") or "self-sts", "title"]]]
+     f = view.get("fight")
+     if f is not None:
++        fight = ui("Fight win ", "战斗胜率 ")
+         if f.get("p") is not None:
+-            seg = [["Fight win ", "text"], *_odds(f)]
++            seg = [[fight, "text"], *_odds(f)]
+             if f.get("hp_lost") is not None:
+                 hp = max(0, round(f["hp_lost"]))
+-                seg.append([f" (-{hp} HP if won)", "text"])
++                seg.append([ui(f" (-{hp} HP if won)", f"（获胜预计损失 {hp} 点生命）"), "text"])
+             lines.append(seg)
+         else:
+-            lines.append([["Fight win ", "text"], [f.get("note") or "...", "dim"]])
++            lines.append([[fight, "text"], [_note(f), "dim"]])
+     r = view.get("run")
+     goal = view.get("goal", "act3")
+     head = "Act 1 win " if goal == "act1" else "Run win "
+     tail = "" if goal == "act1" else f" ({GOALS[goal]})"
++    if chinese():
++        head = {"act1": "第一幕胜率 ", "act3": "前三幕通关率 ", "heart": "击败心脏概率 "}[goal]
++        tail = ""
+     if r is not None and r.get("p") is not None:
+         lines.append([[head, "text"], *_odds(r), [tail, "text"]])
+     elif r is not None:
+-        lines.append([[head, "text"], [r.get("note") or "...", "dim"], [tail, "text"]])
++        lines.append([[head, "text"], [_note(r), "dim"], [tail, "text"]])
+     # Steady under the odds (the free-kill lines come and go below it).
+     search = view.get("search")
+     if search:
+         mean = search.get("mean_s")
+         t = "..." if mean is None else f"{mean * 1000:.0f} ms" if mean < 1 else f"{mean:.1f} s"
+-        seg = [["Search ", "text"], [str(search.get("kinds")), "gold"], [f": {t} per decision", "dim"]]
++        kinds = str(search.get("kinds"))
++        if chinese():
++            kinds = {"all": "全部", "combat": "战斗", "map": "地图"}.get(kinds, kinds)
++            t = t.replace(" ms", " 毫秒").replace(" s", " 秒")
++        seg = [[ui("Search ", "搜索 "), "text"], [kinds, "gold"], [ui(f": {t} per decision", f"：每次决策 {t}"), "dim"]]
+         if search.get("failures"):
+-            seg.append([f" ({search['failures']} fell back to the network)", "bad"])
++            n = search["failures"]
++            seg.append([ui(f" ({n} fell back to the network)", f"（{n} 次改用模型建议）"), "bad"])
+         lines.append(seg)
+     if view.get("off"):
+-        lines.append([["HUD off: ", "bad"], [view["off"], "dim"]])
++        lines.append([[ui("HUD off: ", "面板已关闭："), "bad"], [view["off"], "dim"]])
+         return lines
+     if view.get("end"):
+-        lines.append([["Run over: ", "text"], [view["end"], "gold"]])
++        lines.append([[ui("Run over: ", "对局结束："), "text"], [view["end"], "gold"]])
+         return lines
+     if view.get("free_kill"):
+-        lines.append([["FREE KILL: ", "bad"], [", ".join(view["free_kill"]), "gold"]])
++        lines.append([[ui("FREE KILL: ", "可斩杀："), "bad"], [ui(", ", "、").join(view["free_kill"]), "gold"]])
+     missed = view.get("missed")
+     if missed and now < missed[1]:
+-        lines.append([["Passed up a free kill: ", "bad"], [missed[0], "text"]])
++        lines.append([[ui("Passed up a free kill: ", "错过斩杀："), "bad"], [missed[0], "text"]])
+     took = view.get("took")
+     if took and now < took[2]:
+         who = took[3] if len(took) > 3 else "network"
+-        lines.append([["Took a free kill: ", "good"], [took[0], "gold"], [f" (the {who}: {took[1]})", "dim"]])
++        source = "搜索" if who == "search" else "模型"
++        lines.append([[ui("Took a free kill: ", "已斩杀："), "good"], [took[0], "gold"],
++                      [ui(f" (the {who}: {took[1]})", f"（{source}建议：{took[1]}）"), "dim"]])
+     return lines
+ 
+ 
+@@ -405,7 +437,7 @@ class Hud:
+             self.log_fn("HUD off after an error:\n" + traceback.format_exc())
+             # The thread sends this view once, stops the keepalive and the workers: the overlay greys.
+             with self.cond:
+-                self.view["off"] = "an error (agent.log)"
++                self.view["off"] = ui("an error (agent.log)", "出现错误，详见 agent.log")
+                 self.failed = True
+                 self.seq += 1
+                 self.cond.notify()
+@@ -495,8 +527,14 @@ class Hud:
+                 out = result.get("outcome") or ("stopped" if not result.get("ok") else "?")
+                 if result.get("heart_killed"):
+                     out = "the Heart killed"
+-                v.update(fight=None, free_kill=[], missed=None, took=None, search=None,
+-                         end=f"{out} (floor {result.get('floor', '?')})" if result.get("ok") else clean(result.get("why", "stopped"), 40))
++                if chinese():
++                    out = {"ACT_END": "本幕通关", "DEATH": "战败", "VICTORY": "胜利",
++                           "the Heart killed": "击败心脏"}.get(out, out)
++                floor = result.get("floor", "?")
++                end = ui(f"{out} (floor {floor})", f"{out}（第 {floor} 层）")
++                if not result.get("ok"):
++                    end = clean(result.get("why", ui("stopped", "已停止")), 40)
++                v.update(fight=None, free_kill=[], missed=None, took=None, search=None, end=end)
+                 self.seq += 1
+                 self.cond.notify()
+             time.sleep(MIN_INTERVAL + 0.1)
+diff --git a/python/sts_bridge/launch.py b/python/sts_bridge/launch.py
+index 7337aee..b2fad30 100644
+--- a/python/sts_bridge/launch.py
++++ b/python/sts_bridge/launch.py
+@@ -899,6 +899,26 @@ def taskkill_command(pid: int) -> list[str]:
+     return ["taskkill", "/PID", str(pid), "/T", "/F"]
+ 
+ 
++def wait_for_summary(proc, out, result):
++    setting = os.environ.get("APO_END_WAIT")
++    outcome = result.get("outcome")
++    if setting not in ("30", "60", "manual") or outcome not in ("VICTORY", "DEATH"):
++        return
++    if outcome == "DEATH" and os.environ.get("APO_SESSION"):
++        from supervisor import read, last_state
++        cfg = read(Path(os.environ["APO_SESSION"]) / "policy.json", {})
++        if cfg.get("policy", "off") != "off" and cfg.get("remaining", 0) > 0:
++            if (last_state(out / "messages.ndjson").get("selfsts") or {}).get("autoplay", True):
++                return
++    if proc.poll() is None:
++        (out / "settling").touch()
++        print(f"[launch] 结算停留 {setting}", flush=True)
++        try:
++            proc.wait(timeout=None if setting == "manual" else int(setting))
++        except subprocess.TimeoutExpired:
++            pass
++
++
+ def stop_game(proc) -> None:
+     """Ends the game's process and its children: SIGTERM to its session, SIGKILL after 15 s; on Windows `taskkill` of
+     its tree."""
+@@ -1264,7 +1284,11 @@ def main(argv: list[str] | None = None) -> int:
+             print(f"[launch] {note}", flush=True)
+     root = gamedir.repo_root()
+     out = root / "runs/bridge" / f"{args.name}_{int(time.time())}"
++    if os.environ.get("APO_PROFILE"):
++        Path(os.environ["APO_PROFILE"]).with_suffix(".out").write_text(str(out), "utf8")
+     out.mkdir(parents=True)
++    if os.environ.get("APO_SESSION"):
++        (Path(os.environ["APO_SESSION"])/"run.txt").write_text(str(out),"utf8")
+     job = {
+         "mode": args.mode,
+         "seed": seed_str,
+@@ -1362,6 +1386,12 @@ def main(argv: list[str] | None = None) -> int:
+             for k in ("recover", "recover_check", "recover_adopt_every", "canon_port"):
+                 job.pop(k, None)
+     (out / "job.json").write_text(json.dumps(job, indent=2) + "\n")
++    if os.environ.get("APO_SESSION"):
++        personal = bool(os.environ.get("APO_PROFILE"))
++        (out / "history.json").write_text(json.dumps(dict(
++            environment="personal" if personal else "steam" if os.environ.get("APO_STEAM") == "1" else "local",
++            auto=not args.advise, custom_seed=os.environ.get("APO_CUSTOM_SEED") == "1",
++            session=Path(os.environ["APO_SESSION"]).name)), "utf8")
+ 
+     # Where the game's files are (`gamedir.game_files`: game.json, else a development checkout's ext-tools/), with a
+     # development checkout's own game directory and bridge mod jar (SELFSTS_GAME_DIR, SELFSTS_MOD_JAR,
+@@ -1413,6 +1443,10 @@ def main(argv: list[str] | None = None) -> int:
+     # (and so the agent's and its workers') with the flag, and one left in the shell is removed without it. Only the
+     # game's: this process makes no game, and the engine itself reads no environment (`agent_env`).
+     env = agent_env(game, root, args.rng_fix)
++    if os.environ.get("APO_SESSION"):
++        env["APO_CONTROL_LOG"] = str(out / "controls.ndjson")
++    if os.environ.get("APO_STEAM") == "1":
++        env.update(SteamAppId="646570", SteamGameId="646570")
+     try:
+         cmd = jvm_command(files, game, port, args.open_portal, autoplay=not args.advise, rng_fix=args.rng_fix,
+                           **({"continue_save": True} if resume is not None else {}))
+@@ -1464,11 +1498,22 @@ def main(argv: list[str] | None = None) -> int:
+     try:
+         while True:
+             agent_log.poll()
++            if os.environ.get("APO_SESSION") and not result_path.exists():
++                folder=Path(os.environ["APO_SESSION"])
++                if (folder/"request.json").exists():
++                    from supervisor import approve_request
++                    if approve_request(out,folder):
++                        print("[launch] 已验证主动读档请求",flush=True)
++                        break
+             if result_path.exists():
+                 agent_log.poll()  # the lines logged since the loop's last poll, before the result
+                 result = json.loads(result_path.read_text())
+                 print(f"[launch] result: {json.dumps(result)}", flush=True)
+                 rc = 0 if result.get("ok") else 1
++                if not args.keep_open:
++                    wait_for_summary(proc, out, result)
++                if rc == 0 and os.environ.get("APO_PROFILE"):
++                    time.sleep(4)  # let the game flush the end screen's stats
+                 break
+             if proc.poll() is not None:
+                 agent_log.poll()
+@@ -1479,12 +1524,15 @@ def main(argv: list[str] | None = None) -> int:
+                 # [ and ] keys; the agent's markers): the timeout is a watcher's from here.
+                 human, deadline = True, max(deadline, started + ADVISE_TIMEOUT)
+             if time.monotonic() > deadline:
++                (out/"timeout.flag").touch()
+                 agent_log.poll()
+                 print(f"[launch] timeout after {max(args.timeout, ADVISE_TIMEOUT) if human else args.timeout:.0f} s; see {out}")
+                 break
+             time.sleep(0.5)
+     finally:
+         agent_log.poll()
++        if proc.poll() is not None and os.environ.get("APO_SESSION"):
++            (out/"exit.json").write_text(json.dumps(proc.returncode),"utf8")
+         if not args.keep_open and proc.poll() is None:
+             stop_game(proc)
+         checkpoints.stop()
+diff --git a/python/sts_bridge/recent.py b/python/sts_bridge/recent.py
+index 224d354..696d108 100644
+--- a/python/sts_bridge/recent.py
++++ b/python/sts_bridge/recent.py
+@@ -26,6 +26,40 @@ from __future__ import annotations
+ import re
+ 
+ from . import summary
++from .overlay_text import ROOMS_AND_ACTIONS, chinese, ui
++
++_ZH = {
++    **ROOMS_AND_ACTIONS,
++    "Relics:": "遗物：", "Potions:": "药水：", "Cards:": "卡牌：", "Smithed:": "锻造：", "Gold:": "金币：",
++    "Removed:": "移除：", "Added:": "获得：", "Skipped:": "跳过：", "Skipped": "跳过",
++    "Potions used:": "使用药水：", "Potions consumed:": "消耗药水：", "Discarded:": "丢弃：",
++    "Upgraded:": "升级：", "Bought:": "购买：", "Relic:": "遗物：", "Lost relic:": "失去遗物：",
++    "Potion:": "药水：", "Key: ": "钥匙：", "Key:": "钥匙：", "Opened": "已开启",
++    "Chest not opened": "未开启宝箱", "Bought nothing": "未购买物品", "DIED": "战败",
++    "Singing Bowl: Max HP +2": "歌唱碗：生命上限 +2", "The keys open the door": "集齐钥匙，开启大门",
++    "The Heart: the run is won": "抵达高塔之心，通关", "Heart killed: the run is won": "击败心脏，通关",
++    "Card reward skipped (cards not recorded)": "跳过卡牌奖励（未记录卡牌）",
++    ". ": "。", ", ": "、", ": ": "：",
++}
++
++
++def _zh_segment(text: str) -> str:
++    if text in _ZH:
++        return _ZH[text]
++    if m := re.fullmatch(r"Max HP ([+-]\d+)", text):
++        return f"生命上限 {m[1]}"
++    if m := re.fullmatch(r"Spent (\d+) gold", text):
++        return f"花费 {m[1]} 金币"
++    if m := re.fullmatch(r"(\d+) cards flipped", text):
++        return f"翻开 {m[1]} 张牌"
++    if m := re.fullmatch(r"Entered Act (\d+) \(heal\)", text):
++        return f"进入第 {m[1]} 幕（恢复生命）"
++    if m := re.fullmatch(r" \(instead of (.+)\)", text):
++        return f"（放弃{m[1]}）"
++    if m := re.fullmatch(r"The door stays shut \(keys: (.+)\)", text):
++        keys = "无" if m[1] == "none" else "、".join(_ZH.get(k, k) for k in m[1].split(", "))
++        return f"大门未开启（已有钥匙：{keys}）"
++    return text
+ 
+ KEEP = 14  # finished phases kept (a floor is one to three: a fight, its rewards, the map between)
+ 
+@@ -57,12 +91,16 @@ def _segments(spans) -> list[list[str]]:
+     Bludgeon+``); an offer's pick is gold and the rest dim, so ``Offered:`` goes, and an offer with no pick says
+     ``Skipped:``."""
+     out: list[list[str]] = []
++    zh = chinese()
+     for text, style in spans:
+         colour = _colour(style)
+         if colour is None or not text or _TURNS.match(text):
+             continue
+         if " -> " in text and "choice" not in style.split():  # (an event's options read "a -> b" too: those stay)
+             text = text.split(" -> ", 1)[1]
++        # Translate before merging adjacent spans, while labels and names are still separate.
++        if zh:
++            text = _zh_segment(text)
+         if out and out[-1][1] == colour:
+             out[-1][0] += text
+         else:
+@@ -70,7 +108,7 @@ def _segments(spans) -> list[list[str]]:
+     if out and out[0][0].startswith("Offered:"):
+         rest = out[0][0][len("Offered:"):].lstrip()
+         picked = any(colour == "gold" for _, colour in out[1:])
+-        out = ([] if picked else [["Skipped: ", "dim"]]) + ([[rest, out[0][1]]] if rest else []) + out[1:]
++        out = ([] if picked else [[ui("Skipped: ", "跳过："), "dim"]]) + ([[rest, out[0][1]]] if rest else []) + out[1:]
+     return out
+ 
+ 
+@@ -78,11 +116,11 @@ def _smithed(line: list[list[str]]) -> list[list[str]]:
+     """A campfire's line with the card the smith upgraded in gold: it is half of the choice (``Smith`` is the other)."""
+     out: list[list[str]] = []
+     for text, colour in line:
+-        head, mark, tail = text.partition("Upgraded: ")
++        head, mark, tail = text.partition(ui("Upgraded: ", "升级： "))
+         if colour != "text" or not mark:
+             out.append([text, colour])
+             continue
+-        card, dot, rest = tail.partition(". ")
++        card, dot, rest = tail.partition(ui(". ", "。"))
+         out += [[head + mark, "text"], [card, "gold"]] + ([[dot + rest, "text"]] if dot else [])
+     return out
+ 
+@@ -178,4 +216,6 @@ class Recent:
+                             "lines": list(self.notes[id(p)])})
+         for r in out:
+             r["new"] = r["f"] == out[-1]["f"]
++            if chinese():
++                r["room"][0] = _zh_segment(r["room"][0])
+         return out
+diff --git a/python/sts_bridge/saves.py b/python/sts_bridge/saves.py
+index bb49a8c..6a85184 100644
+--- a/python/sts_bridge/saves.py
++++ b/python/sts_bridge/saves.py
+@@ -302,6 +302,8 @@ class Checkpoints:
+         self.copied.add(digest)
+         entry = {"file": file, "source": name, **{k: f[k] for k in INDEX_FACTS},
+                  "t": round(self.clock() - self.t0, 2), "sha256": hashlib.sha256(raw).hexdigest()}
++        from .continuity import snapshot
++        snapshot(self.source,self.dest,entry["sha256"])
+         self.entries.append(entry)
+         return entry
+ 
+diff --git a/python/sts_bridge/continuity.py b/python/sts_bridge/continuity.py
+new file mode 100644
+index 0000000..3c901cd
+--- /dev/null
++++ b/python/sts_bridge/continuity.py
+@@ -0,0 +1,83 @@
++"""Local recovery hooks. No game actions unless the wrapper opted into supervision."""
++import json
++import os
++import re
++from pathlib import Path
++
++
++def repair_hint(job):
++    """Only a location hint from this supervisor, never saved state or actions."""
++    if not job.get("resume") or not os.getenv("APO_SESSION"):
++        return {}
++    try:
++        hint=json.loads(os.getenv("APO_REPAIR_HINT","{}"))
++        if (isinstance(hint,dict) and hint.get("seed")==job.get("seed")
++                and hint.get("floor")==job["resume"].get("floor") and hint.get("screen")):
++            return hint
++    except (ValueError,AttributeError):
++        pass
++    return {}
++
++
++def at_repair_point(hint,msg):
++    gs=(msg or {}).get("game_state") or {}
++    return bool(hint and (gs.get("selfsts") or {}).get("autoplay") is True
++                and gs.get("floor")==hint["floor"] and gs.get("screen_type")==hint["screen"]
++                and (gs.get("screen_state") or {}).get("event_id")==hint.get("event")
++                and (gs.get("combat_state") or {}).get("turn")==hint.get("turn"))
++
++
++def record(event, **details):
++    root = os.getenv("APO_SESSION")
++    if root:
++        with (Path(root)/"events.ndjson").open("a", encoding="utf8") as log:
++            print(json.dumps(dict(event=event, **details),ensure_ascii=False), file=log)
++
++
++def repair_overlay(before, cmd, msg, link):
++    """A map overlay can absorb a boss-reward click. Never replay a changed offer."""
++    match = re.fullmatch(r"choose (\d+)", cmd)
++    if not match or before.get("screen_type") != "BOSS_REWARD":
++        return msg
++    def ids(items):
++        return [r.get("id") for r in items or []]
++    offers = ids(before["screen_state"].get("relics"))
++    index = int(match[1])
++    if index >= len(offers) or not offers[index] or offers[index] in ids(before.get("relics")):
++        return msg
++    def same(reply, screen, verb):
++        if not reply or "error" in reply:
++            return False
++        g = reply.get("game_state") or {}
++        return (g.get("screen_type")==screen and verb in reply.get("available_commands",[])
++                and (g.get("selfsts") or {}).get("autoplay") is True
++                and all(g.get(k)==before.get(k) and k in before for k in ("floor","act","seed"))
++                and ids(g.get("relics"))==ids(before.get("relics")))
++    if not same(msg,"MAP","return"):
++        return msg
++    def send(command):
++        link.send(command)
++        return link.recv()
++    msg=send("wait 18")
++    if same(msg,"MAP","return"):
++        msg=send("return")
++        record("overlay_return",floor=before["floor"],target=offers[index])
++        if same(msg,"BOSS_REWARD","wait"):
++            msg=send("wait 12")
++        if same(msg,"BOSS_REWARD","choose") and ids(msg["game_state"]["screen_state"].get("relics"))==offers:
++            record("retry_unapplied",floor=before["floor"],target=offers[index])
++            link.log("recovery: closed map and verified the unchanged boss offer before retrying "+cmd)
++            msg=send(cmd)
++    return msg
++
++
++def snapshot(source,dest,digest):
++    if not os.getenv("APO_SESSION") or not os.getenv("APO_PROFILE"):
++        return
++    try:
++        names=json.loads(Path(os.environ["APO_PROFILE"]).read_text("utf8"))
++        data={k:json.loads((source.parent/"preferences"/k).read_bytes()) for k in names}
++        if all(isinstance(v,dict) for v in data.values()):
++            (Path(os.environ["APO_SESSION"])/(digest+".json")).write_text(json.dumps(data),"utf8")
++    except (ValueError,OSError):
++        record("snapshot_unavailable",digest=digest)
+diff --git a/python/sts_bridge/decision_journal.py b/python/sts_bridge/decision_journal.py
+new file mode 100644
+index 0000000..d91d04c
+--- /dev/null
++++ b/python/sts_bridge/decision_journal.py
+@@ -0,0 +1,88 @@
++"""Per-segment training journal. The policy distribution is not a predicted win rate."""
++import json
++import time
++from pathlib import Path
++
++import numpy as np
++
++from .hud import describe
++from .net import greedy_action
++from .recover import decision_index
++
++
++def distribution(p, mask, inputs, gs, kind, eng):
++    lookup = dict(inputs)
++    rows = []
++    for a in sorted(map(int, np.flatnonzero(mask)), key=lambda a: -p[a]):
++        x = lookup.get(a)
++        rows.append(dict(action=a, input=x, p=float(p[a]), label=describe(x, kind, gs, eng) if x else None))
++    return rows
++
++
++def exposure(seq, mod):
++    if seq is None or 'last_hint_seq' not in mod or mod.get('autoplay') is not False:
++        return 'unknown'
++    if mod['last_hint_seq'] == seq:
++        return 'shown'
++    if mod.get('hints_enabled') is False and mod['last_hint_seq'] < seq:
++        return 'hidden'
++    return 'unknown'
++
++
++class Journal:
++    def __init__(self, folder, log):
++        self.stream = None
++        self.log = log
++        if folder:
++            try:
++                self.stream = (Path(folder)/'decisions.ndjson').open('a', encoding='utf8', buffering=1)
++            except OSError as exc:
++                log(f'decision journal unavailable: {exc}')
++
++    def close(self):
++        if self.stream:
++            self.stream.close()
++            self.stream = None
++
++    def write(self, actor, gs, decision, kind, action, top, policy_top, options, source,
++              seq=None, actual=None, command=None):
++        if not self.stream:
++            return
++        mod = (actual if actual is not None else gs).get('selfsts') or {}
++        selected = next((o for o in options if o['action']==action), {})
++        data = dict(version=1, time_ms=int(time.time()*1000), actor=actor, decision=decision,
++                    floor=gs.get('floor'), turn=(gs.get('combat_state') or {}).get('turn'),
++                    kind=kind, screen=gs.get('screen_type'), action=int(action),
++                    input=command or selected.get('input'), top=top, policy_top=policy_top,
++                    source=source, options=options, agreed=bool(top==action) if top is not None else None,
++                    hint=exposure(seq,mod) if actor=='human' else 'auto',
++                    hints_enabled=mod.get('hints_enabled'), control_seq=mod.get('control_seq'), advisor_seq=seq)
++        self.stream.write(json.dumps(data,ensure_ascii=False,allow_nan=False)+'\n')
++
++    def automatic(self, sh, msg, action, source, net):
++        if not self.stream:
++            return
++        try:
++            from .advisor import probabilities
++            mask = sh.mask()
++            logits = getattr(sh,'_journal_scores',None)
++            sh._journal_scores = None
++            # Full search has its own chooser. Only in this case read the base policy separately.
++            if logits is None:
++                logits = net.logits(sh.observation(),mask)
++            gs = msg.get('game_state') or {}
++            kind = sh.replica.kind
++            options = distribution(probabilities(logits,mask), mask, sh.env.engine_actions(), gs, kind, sh.replica_state)
++            self.write('auto',gs,decision_index(sh),kind,action,int(action),int(greedy_action(logits)),options,source)
++        except Exception as exc:
++            self.log(f'automatic decision record skipped: {exc}')
++
++    def human(self, rec, before, after, action, command, kind):
++        try:
++            rec = rec or {}
++            self.write('human',before or {},rec.get('decision'),kind,action,rec.get('top'),
++                       rec.get('policy_top'),rec.get('distribution',[]),
++                       ('free_kill' if rec.get('free_kill') else 'policy') if rec else 'unavailable',
++                       rec.get('seq'),after,command)
++        except Exception as exc:
++            self.log(f'human decision record skipped: {exc}')
+diff --git a/python/sts_bridge/overlay_text.py b/python/sts_bridge/overlay_text.py
+new file mode 100644
+index 0000000..24c8f03
+--- /dev/null
++++ b/python/sts_bridge/overlay_text.py
+@@ -0,0 +1,23 @@
++"""Player-facing overlay text. Keep commands, message keys and game-provided names intact."""
++
++import os
++
++
++def chinese() -> bool:
++    return os.getenv("APO_ZH") == "1"
++
++
++def ui(en: str, zh: str) -> str:
++    return zh if chinese() else en
++
++
++# Shared by the current decision and the recent-room history.
++ROOMS_AND_ACTIONS = {
++    "Neow": "涅奥", "Combat": "战斗", "Monster": "怪物", "Boss": "首领", "Boss 2": "第二首领",
++    "Elite": "精英", "Shop": "商店", "Campfire": "营火", "Rest": "休息", "Event": "事件",
++    "Rewards": "奖励", "Chest": "宝箱", "Treasure": "宝箱", "Boss relic": "首领遗物",
++    "Map": "地图", "Unknown": "未知", "Node": "节点", "Spire Heart": "高塔之心", "Victory": "胜利",
++    "Smith": "锻造", "Recall": "回忆", "Lift": "举重", "Dig": "挖掘", "Toke": "吸烟",
++    "Left": "离开", "Leave": "离开", "Skip": "跳过", "Ruby": "红宝石", "Emerald": "绿宝石",
++    "Sapphire": "蓝宝石",
++}
+diff --git a/python/sts_bridge/tests/test_decision_journal.py b/python/sts_bridge/tests/test_decision_journal.py
+new file mode 100644
+index 0000000..74e4ca2
+--- /dev/null
++++ b/python/sts_bridge/tests/test_decision_journal.py
+@@ -0,0 +1,41 @@
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++import numpy as np
++
++from sts_bridge.advisor import Advisor, probabilities
++from sts_bridge.decision_journal import exposure, distribution
++
++
++class JournalTests(unittest.TestCase):
++    def test_exposure(self):
++        mod=dict(autoplay=False,hints_enabled=False,last_hint_seq=8)
++        self.assertEqual(exposure(8,mod),'shown')
++        self.assertEqual(exposure(9,mod),'hidden')
++        self.assertEqual(exposure(9,dict(mod,hints_enabled=True)),'unknown')
++        self.assertEqual(exposure(None,mod),'unknown')
++        self.assertEqual(exposure(9,{}),'unknown')
++
++    def test_distribution_unfiltered(self):
++        mask=np.array([1,1,0,1])
++        p=probabilities([1,-20,1000,3],mask)
++        options=distribution(p,mask,[(0,'end'),(1,'opt 1'),(3,'opt 2')],{},'EVENT',{})
++        self.assertEqual([o['action'] for o in options],[3,0,1])
++        self.assertAlmostEqual(sum(o['p'] for o in options),1.)
++        self.assertGreater(options[-1]['p'],0.)
++
++    def test_human_visible_then_hidden(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            adv=Advisor(None,out=Path(tmp))
++            try:
++                rec=dict(seq=8,decision=12,top=3,policy_top=3,distribution=[dict(action=3,p=1.)])
++                adv.journal.human(rec,dict(floor=7),dict(selfsts=dict(
++                    last_hint_seq=8,autoplay=False,hints_enabled=False)),3,'end','COMBAT')
++            finally:
++                adv.close()
++            obj=json.loads((Path(tmp)/'decisions.ndjson').read_bytes())
++            self.assertTrue(obj['agreed'])
++            self.assertEqual(obj['hint'],'shown')
++            self.assertFalse(obj['hints_enabled'])
+diff --git a/python/sts_bridge/tests/test_overlay_text.py b/python/sts_bridge/tests/test_overlay_text.py
+new file mode 100644
+index 0000000..1d4354a
+--- /dev/null
++++ b/python/sts_bridge/tests/test_overlay_text.py
+@@ -0,0 +1,57 @@
++import os
++import unittest
++from unittest.mock import patch
++
++from sts_bridge import advisor, hud, recent, summary
++
++
++def advice():
++    return advisor.Advisor(None)._lines({
++        "options": [{"label": "A", "win": 0.938}, {"label": "B", "win": 0.933}],
++        "shown": [(0, "55%"), (1, "45%")], "free_kill": True,
++    })
++
++
++@patch.dict(os.environ, APO_ZH="1")
++class OverlayTextTests(unittest.TestCase):
++    def test_recommendations_keep_protocol_colors(self):
++        first, second = advice()
++        self.assertEqual(first[-1], ["  （可斩杀）", "dim"])
++        self.assertEqual(second[0], ["or ", "dim"])
++        self.assertEqual(second[-1], ["   胜率 93.3%", "win"])
++
++    def test_recent_separates_labels_from_names_before_merging(self):
++        log = recent.Recent()
++        start = {"floor": 0, "deck": [{"uuid": "d", "name": "防御"}]}
++        end = {"floor": 0, "deck": [{"uuid": "d", "name": "防御+", "upgrades": 1}],
++               "relics": [{"name": "钨合金棍"}]}
++        log.done = [summary.Phase("neow", start, end, choices=["升级一张牌"])]
++        row, = log.rows()
++        self.assertEqual(row["room"][0], "涅奥")
++        text = "".join(t for line in row["lines"] for t, _ in line)
++        self.assertIn("升级： 防御+", text)
++        self.assertIn("遗物： 钨合金棍", text)
++
++    def test_smith_and_offer_highlights(self):
++        spans = [("Smith", "choice"), (". ", ""), ("Upgraded:", ""), (" ", ""), ("打击 -> 打击+", "")]
++        self.assertIn(["打击+", "gold"], recent._smithed(recent._segments(spans)))
++        self.assertIn(["重刃", "gold"], recent._segments(summary._offered(["重刃", "打击"], "重刃")))
++        self.assertEqual(recent._segments(summary._offered(["打击"], None))[0], ["跳过：", "dim"])
++
++    def test_map_rewards_and_estimates(self):
++        state = {"screen_type": "MAP", "screen_state": {
++            "current_node": {"x": 3, "y": 1}, "next_nodes": [{"symbol": "E", "x": 2}]}}
++        self.assertEqual(hud.describe("opt 0", "MAP", state), "精英（左）")
++        self.assertEqual(hud._reward({"reward_type": "GOLD", "gold": 21}), "21 金币")
++        lines = hud.panel({"fight": {"p": .8}, "run": {"p": .4}, "goal": "heart"}, 0)
++        self.assertEqual(lines[1][0][0], "战斗胜率 ")
++        self.assertEqual(lines[2][0][0], "击败心脏概率 ")
++
++    @patch.dict(os.environ, APO_ZH="0")
++    def test_english_mode(self):
++        first, second = advice()
++        self.assertEqual(first[-1][0], "  (free kill)")
++        self.assertEqual(second[0][0], "or ")
++        self.assertEqual(second[-1], ["   win 93.3%", "win"])
++        self.assertEqual(recent._segments(summary._listed("Relic:", [("Anchor", "")])), [["Relic: Anchor", "text"]])
++        self.assertEqual(hud.describe("end", "COMBAT_TURN", {}), "End turn")

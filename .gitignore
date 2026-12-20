@@ -1,0 +1,45 @@
+# Independent upstream checkouts. Local source changes are in patches/.
+/Apotheosis/
+/BaseMod/
+/ModTheSpire/
+/_ModTheSpire/
+
+# Machine-specific dependencies, game assets and build products
+/.tools/
+/lib/
+/mods/
+/launcher/art/
+/launcher/Apotheosis.ico
+target/
+*.jar
+*.class
+*.exe
+*.dll
+*.pdb
+
+# Local tools, reference art, logs, profiles and game history
+/local/
+/logs/
+/sendToDevs/
+/个人进度/
+/战绩收藏.json
+/战绩收藏.tmp
+/启动日志.txt
+/启动失败日志/
+/game.json
+/runs/
+*.log
+*.ndjson
+
+# Python and editor state
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+.env.*
+.idea/
+.vscode/
+.codex/
+Thumbs.db
+.DS_Store

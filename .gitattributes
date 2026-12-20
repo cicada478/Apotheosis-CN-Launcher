@@ -1,0 +1,7 @@
+* text=auto
+*.cmd text eol=crlf
+*.py text eol=lf
+*.pyw text eol=lf
+*.rs text eol=lf
+*.java text eol=lf
+*.patch -text

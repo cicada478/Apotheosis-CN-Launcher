@@ -1,0 +1,20 @@
+[package]
+name = "apotheosis"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+gpui = "=0.2.2"
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+anyhow = "1"
+async-channel = "2"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[build-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
+resvg = { version = "0.45.1", default-features = false }
