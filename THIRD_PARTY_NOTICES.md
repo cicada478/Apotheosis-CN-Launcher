@@ -2,6 +2,20 @@
 
 Apotheosis 中文启动器是社区独立维护的 Windows 界面与适配工具。本项目原创代码、文档和程序图标的许可见 [LICENSE](LICENSE)。第三方代码、依赖和游戏资源仍受各自的条款约束。
 
+## 工坊版安装包
+
+`scripts/build_installer.py` 生成的两个 Setup ZIP 使用下文所列的 V3 和 Python 运行依赖，放在 `program/` 子目录中。三个工坊模组来自玩家的 Steam 库。脚本仅在本地副本上应用本项目的改动。Java 桥接源码和模型对应 Apotheosis 1.6.0，SteamWorkshop 源码来自 ModTheSpire 3.30.3，适配改动见本仓库 `patches/`。
+
+完整版随附 Eclipse Compiler for Java 3.26.0，联网版在安装时下载该编译器和三个模型。ECJ 的声明见 `program/build/ecj-3.26.0.jar` 中的 `about.html`，其中列明 [Eclipse Public License 2.0](https://www.eclipse.org/legal/epl-2.0/)。[对应版本的源码包](https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.26.0/ecj-3.26.0-sources.jar)可从 Maven Central 获取。
+
+安装包内的第三方说明位于 `program/` 下，以下路径相对于该目录。
+
+- Apotheosis 模型、游戏桥接与引擎的声明见 `Apotheosis/LICENSE`、`Apotheosis/NOTICE.md`、`patches/` 及引擎的 `dist-info/licenses/`。本项目修改了桥接代码、中文提示、记录与恢复逻辑。
+- CPython 的许可见 `runtime/LICENSE.txt`，NumPy 及随附库的许可见 `runtime/packages/numpy-*.dist-info/licenses/`。
+- GPUI 许可见 `licenses/GPUI-LICENSE-APACHE.txt`。Rust 依赖的声明及补充许可见 `licenses/Rust.txt` 和 `licenses/Runtime-NOTICES.txt`。该清单也包含构建工具依赖。
+- ECJ 的 EPL 2.0 全文见 `licenses/ECJ-EPL-2.0.txt`。ECJ 未经修改，随附或下载后在本地单独运行。
+- 工坊模组授权分别见 `patches/ModTheSpire-LICENSE.txt`、`licenses/BaseMod-LICENSE.txt` 和 `licenses/CommunicationMod-LICENSE.txt`。游戏内容由用户本机读取。
+
 ## 程序图标
 
 「星轨」以金色字母 A、青色弧线和星芒组成，包含[标准版](launcher/assets/apotheosis.svg)与[小尺寸版](launcher/assets/apotheosis-small.svg)。两份 SVG 由项目独立绘制，按 MIT 许可提供。[构建脚本](launcher/build.rs)仅使用这两份矢量源文件生成 Windows 图标，不读取或嵌入游戏图像、外部字体或第三方图标。
@@ -16,7 +30,7 @@ Copyright (c) 2026 Kevin Kainan Li and contributors
 
 [上游基准版本](https://github.com/StS-Apotheosis/Apotheosis/tree/df4348f0e94eaafabfbe32b413aed5c700b8daee) · [MIT 许可全文](patches/Apotheosis-LICENSE.txt) · [本地补丁](patches/Apotheosis.patch) · [上游声明](https://github.com/StS-Apotheosis/Apotheosis/blob/df4348f0e94eaafabfbe32b413aed5c700b8daee/NOTICE.md)
 
-Apotheosis 提供 AI 模型、游戏模拟和桥接能力。本项目调整了 Python 与 Java 桥接代码，支持中文提示、控制权切换、决策记录、个人进度和对局恢复。源码包不附带模型权重、上游完整仓库或预编译 JAR。
+Apotheosis 提供 AI 模型、游戏模拟和桥接能力。本项目调整了 Python 与 Java 桥接代码，支持中文提示、控制权切换、决策记录、个人进度和对局恢复。GitHub 自动生成的源码包不附带模型权重、上游完整仓库或预编译 JAR。
 
 ### ModTheSpire 3.30.3
 

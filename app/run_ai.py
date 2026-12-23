@@ -6,7 +6,7 @@ from run_receipt import receipt
 from supervisor import supervise
 from pathlib import Path
 
-from project_paths import APP, BASE, ROOT, PY
+from project_paths import APP, BASE, ROOT, PY, PORTABLE
 
 def launch(args):
     try:
@@ -53,6 +53,12 @@ def run_locked(args):
         return subprocess.call([str(PY), "-X", "utf8", "-u", *parts], env=env, cwd=ROOT)
     # Only preflight is repeatable. Never retry a game, a save sync or an achievement.
     setup = ("setup_game.py", "--mods", "../mods", "--mods", "../lib")
+    if PORTABLE:
+        # Keep the game selected at startup, including non-standard Steam libraries.
+        config_path = ROOT / "game.json"
+        game = Path(json.loads(config_path.read_bytes())["game_jar"]).parent
+        env["SELFSTS_GAME_JSON"] = str(config_path)
+        setup += ("--game", str(game))
     if call(*setup):
         import time
         print("[setup] 首次环境检查未通过，1 秒后重新检查。", flush=True)

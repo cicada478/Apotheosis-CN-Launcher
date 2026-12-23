@@ -3,7 +3,6 @@ import io
 import json
 import re
 import sys
-import tkinter as tk
 import zipfile
 from pathlib import Path
 
@@ -200,6 +199,7 @@ class Art:
 
 class Hover:
     def __init__(self,w,canvas):
+        import tkinter as tk
         self.canvas=canvas
         self.pop=tk.Toplevel(w)
         self.pop.withdraw()

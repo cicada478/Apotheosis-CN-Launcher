@@ -1,29 +1,51 @@
 # <img src="launcher/assets/apotheosis.svg" alt="" width="42" height="42" align="absmiddle"> Apotheosis 中文启动器
 
-为 [Apotheosis](https://github.com/StS-Apotheosis/Apotheosis) 制作的非官方 Windows 中文界面，支持《杀戮尖塔》铁甲战士的 AI 自动游玩、辅助决策和逐层复盘。
+Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://github.com/StS-Apotheosis/Apotheosis) 辅助《杀戮尖塔》一代铁甲战士出牌、自动游玩和逐层复盘。
 
-**v0.1.0 源码预览版** 需要 Windows x64 和 Steam 版《杀戮尖塔》。压缩包不含可直接运行的 EXE。
+**v0.2.0 工坊版**　[下载完整安装版（推荐，约 180 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.0/Apotheosis-CN-Setup.zip) · [下载联网安装版（约 31 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.0/Apotheosis-CN-Setup-Web.zip)
 
-[下载与配置指南](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明 / Release notes](docs/releases/v0.1.0.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[安装与排错](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.0) · [从源码构建](docs/开发与构建.md)
 
-## ✨ 项目介绍
+## ✨ 项目简介
 
-想练习铁甲战士的选牌，可以先自己打，遇到拿不准的奖励时再看 AI 建议。也可以让 AI 从头操作，结算后回到某一层，看看它当时有哪些牌、选了什么。Apotheosis 提供 AI 模型、游戏模拟和决策能力，中文启动器把对局设置、中文提示、进度备份和战绩复盘集中在一起。
+想练习选牌时，按 **F** 隐藏提示，想好后再看 AI 的首选。想看 AI 打一局，按 **P** 交出控制权。结算后可以回看每层的牌组、奖励和决策。
 
-[首次安装](#quick-start) · [启动器设置](#launcher) · [对局快捷键](#hotkeys) · [查看和收藏战绩](#history) · [逐层复盘](#floor-review) · [个人生涯](#career)
+<a id="quick-start"></a>
+
+## 🚀 快速开始
+
+### 环境要求
+
+安装 Steam 版《杀戮尖塔》一代，订阅 [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445)、[BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019) 和 [CommunicationMod 1.2.1](https://steamcommunity.com/sharedfiles/filedetails/?id=2131373661)。等待 Steam 下载完成，进入游戏主菜单一次后退出。
+
+### 安装
+
+1. 选择上方一个安装包。**完整版**已带齐模型和编译器，前置就绪后可离线安装。**联网版**首次运行需再下载约 149 MiB。两版功能相同，无需另装 Python、JDK 或 Rust。
+2. 把 ZIP 完整解压到可写的新文件夹，保留旁边的 `program` 目录。GitHub 的 `Source code` 是开发者源码包。
+3. 双击 **`一键安装并启动.cmd`**。以后也用这个入口，文件没有变化时会跳过下载和编译。
+
+### 首次运行
+
+保留「独立模式」和「辅助决策」，建议先把进阶调到 0，再点击「启动游戏」。首次试用不会写回原版进度。
+
+### 预期结果
+
+安装窗口显示「已就绪」后自动打开中文启动器。开局后能看到游戏窗口和 AI 提示。若卡在某一步，按[安装排错表](docs/环境配置.md#trouble)检查。
+
+## 📖 使用方法
+
+[启动器设置](#启动器设置) · [快捷键](#对局快捷键) · [历史战绩](#查看和收藏战绩) · [逐层复盘](#逐层复盘) · [个人生涯](#个人生涯)
 
 <a id="launcher"></a>
 
 ### 启动器设置
-
-下图是 V3 启动器。新版和旧版共用进度备份和异常恢复逻辑，首次安装请看[下载与配置指南](docs/环境配置.md)。
 
 ![V3 启动器，顶部选择操作模式，左侧设置进阶、种子和运行环境，右下角启动游戏](docs/screenshots/launcher.jpg)
 
 1. **选谁来操作。** 想自己出牌，保留「辅助决策 · 玩家操作」。想看 AI 打一局，选「自动游玩 · AI 操作」，把「操作间隔」调到 1 秒，方便跟上每一步。
 2. **选难度和窗口。** 图中进阶为 20，刚上手可以改为 0。「游戏种子」留空会随机开局。窗口建议选比桌面小的 16∶9 分辨率，给标题栏和任务栏留出空间。
 3. **确认存档设置。** 第一次建议用「独立模式」，保留「禁止主动 SL」，不写回原版进度。想用自己的解锁进度，请先备份存档并阅读[个人进度说明](docs/使用说明.md#personal-progress)。
-4. **点击右下角「启动游戏」。** 首次加载需要等待模组编译。可以从左下角查看状态，或点「启动日志」查看加载进度。
+4. **点击右下角「启动游戏」。** 首次加载模组需要一点时间。可以从左下角查看状态，或点「启动日志」查看加载进度。
 
 <a id="hotkeys"></a>
 
@@ -81,29 +103,6 @@
 
 顶部统计会随筛选条件更新。图中 7 局全部获胜，其中 6 局击杀心脏，另 1 局是其他胜利，因此胜率是 100%。**未结算局不计入胜率**。默认统计包含练习局和旧记录，想只看随机局时，把「全部类型」改成「随机」。
 
-<a id="quick-start"></a>
-
-## 🚀 快速开始
-
-1. **首次安装**　在 Steam 创意工坊订阅 [Communication Mod](https://steamcommunity.com/workshop/filedetails/?id=2131373661)、[BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019) 和 [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445)，再按[指南](docs/环境配置.md)配置启动器。
-2. **打开启动器**　双击项目根目录的 `中文启动器.cmd`。
-3. **开始第一局**　保留「独立模式」和「辅助决策」，选好进阶，点击「启动游戏」。
-
-## 📖 使用方法
-
-| 根目录入口 | 功能 |
-| --- | --- |
-| `中文启动器.cmd` | 打开图形界面，配置进阶、种子和运行环境 |
-| `旧版启动器.cmd` | 直接使用 Tkinter 界面 |
-| `A-自动游玩.cmd` | 由 AI 开始操作 |
-| `B-辅助决策.cmd` | 由玩家操作，AI 提供建议 |
-
-需要从命令行指定种子、继续存档，或了解异常恢复和主动读档的区别，请参阅[使用说明](docs/使用说明.md)。
-
-### 启动健康检查
-
-启动对局后查看窗口底部的状态和步数。若窗口未打开，检查 `logs/launcher-error.log`。若对局未开始，点击「启动日志」查看检测结果。日志可能包含本机路径和进度信息，请勿直接公开。
-
 ## ⚙️ 配置说明
 
 | 运行环境 | 适用场景 | 原版进度 |
@@ -112,7 +111,11 @@
 | Steam 沙盒模式 | 登录 Steam 后使用独立的游戏配置 | 不写回 |
 | Steam 个人进度模式 | 使用当前存档槽的解锁和进阶 | 符合条件的随机正式局可能写回 |
 
-`Apotheosis/game.json` 由上游检测脚本生成，包含本机绝对路径。启动器从其中的 `game_jar` 读取图片和字体。移动整个项目后请重新检查虚拟环境和游戏路径。Python 端的公共路径集中在 [app/project_paths.py](app/project_paths.py)。
+工坊版的战绩、进度备份和日志都在解压目录的 `program/` 下。升级前请保留旧目录。使用个人进度模式前请[备份存档](docs/使用说明.md#personal-progress)。
+
+### 启动健康检查
+
+安装失败时先看脚本窗口里的提示。启动器打不开时检查 `program/logs/launcher-error.log`。游戏未启动时点击「启动日志」。分享日志前请移除个人信息和本机路径。
 
 ## 📁 项目结构
 
@@ -122,27 +125,24 @@
 | [launcher/](launcher/) | Rust 界面、构建脚本与依赖锁文件 |
 | [launcher/assets/](launcher/assets/) | 「星轨」程序图标的标准版和小尺寸 SVG 源文件 |
 | [java/](java/) | 本地 Java 桥接扩展 |
-| [scripts/](scripts/) | 命令行启动脚本与桥接模组构建脚本 |
+| [scripts/](scripts/) | 工坊安装、下载校验、模组编译及发布打包脚本 |
 | [patches/](patches/) | 上游项目的本地修改及对应许可文本 |
 | [tests/](tests/) | Python 测试和 Java 离线检查 |
-| [docs/](docs/) | 环境配置、操作说明和版本说明 |
+| [docs/](docs/) | 玩家指南、源码构建和版本说明 |
 | [licenses/](licenses/) | 随源码提供的第三方许可文本 |
 
 `Apotheosis/`、`ModTheSpire/` 和可选的 `BaseMod/` 是独立仓库。`lib/`、`mods/`、`.tools/` 保存本机依赖。`logs/`、`个人进度/`、`local/` 和战绩收藏仅供本机使用。以上目录和数据均由 [.gitignore](.gitignore) 排除。
 
 ## 🛠️ 开发与测试
 
-在完成环境配置后，从项目根目录运行以下命令。
+源码版入口和工具链见[开发与构建](docs/开发与构建.md)。开发者在项目根目录运行以下命令。
 
 ```powershell
 python -X utf8 -m unittest discover
-python scripts/build_local.py
-.\launcher\build.cmd
+python -X utf8 scripts/build_installer.py
 ```
 
-第一条命令也可在纯源码目录运行。缺少上游源码、虚拟环境或历史对局时，依赖对应资源的测试会跳过。使用 `python -X utf8 -m unittest discover -v` 可查看跳过原因。获取上游源码后请先应用补丁，再运行测试。后两条命令分别生成 `mods/BridgeLocal.jar` 和 `ApotheosisLauncher.exe`，重建前请先关闭游戏和启动器。
-
-只编译 Windows 启动器时，可以单独运行 `.\launcher\build.cmd`。图标由项目内的 SVG 生成，构建过程无需游戏 JAR 或 `game.json`。运行启动器和构建桥接模组仍需按[环境配置](docs/环境配置.md)准备游戏依赖。
+缺少上游仓库或历史记录时，部分测试会跳过。第二条命令需要完整构建环境，成功后在 `dist/` 生成两个工坊版 ZIP 及校验文件。
 
 ## ⚠️ 注意事项与局限性
 

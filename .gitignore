@@ -6,6 +6,7 @@
 
 # Machine-specific dependencies, game assets and build products
 /.tools/
+/dist/
 /lib/
 /mods/
 /launcher/art/

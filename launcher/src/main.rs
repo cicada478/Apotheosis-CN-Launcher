@@ -2,6 +2,7 @@
 mod assets;
 mod bridge;
 mod history;
+mod portable;
 mod view;
 
 use anyhow::Result;
@@ -200,6 +201,9 @@ fn root() -> Result<PathBuf> {
 
 fn run() -> Result<()> {
     std::env::set_current_dir(root()?)?;
+    if !portable::prepare()? {
+        return Ok(());
+    }
     let mut art = assets::Art::load()?;
     let (tx, rx) = bridge::open("launcher_bridge.py")?;
     Application::new()
@@ -312,6 +316,7 @@ fn main() {
     }));
     if let Err(e) = run() {
         log_error(format!("{e:#}"));
+        portable::show_error(&format!("{e:#}"));
         std::process::exit(1)
     }
 }

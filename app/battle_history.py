@@ -7,8 +7,6 @@ from supervisor import last_state
 import os
 from datetime import datetime
 from pathlib import Path
-import tkinter as tk
-from tkinter import ttk, messagebox
 
 ENV = {'personal':'Steam 个人进度', 'steam':'Steam 沙盒', 'local':'独立模式'}
 WIN = ('击杀心脏', '胜利')
@@ -142,6 +140,8 @@ def summary(rows):
 
 
 def show_history(app, base):
+    import tkinter as tk
+    from tkinter import ttk, messagebox
     old = getattr(app,'history_window',None)
     if old and old.winfo_exists():
         old.deiconify()
@@ -591,6 +591,7 @@ def snapshot(base,r):
 
 
 def relic_icon(base,w,key):
+    import tkinter as tk
     def norm(s):
         return re.sub('[^a-z0-9]','',s.lower())
     try:
