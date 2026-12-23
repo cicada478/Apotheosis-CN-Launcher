@@ -311,6 +311,11 @@ fn log_error(message: String) {
 }
 
 fn main() {
+    // Windows resolves the native imports before entering main. The installer
+    // uses this path to test the loader without opening a window or a session.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-runtime")) {
+        return;
+    }
     std::panic::set_hook(Box::new(|e| {
         log_error(e.to_string());
     }));

@@ -1,6 +1,7 @@
 """Build full and network-assisted Workshop installers from the same source tree."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import tomllib
@@ -39,8 +40,15 @@ def files(exe):
     yield "licenses/ECJ-EPL-2.0.txt", BASE / "licenses/ECJ-EPL-2.0.txt"
     yield "app/installer.py", BASE / "scripts/installer.py"
     yield from sources()
+    native = {"ApotheosisLauncher.exe": installer.digest(exe)}
     for name, content in portable.runtime_files():
+        if name in installer.RUNTIME_DLLS:
+            yield name, content
+            native[name] = installer.digest(content)
         yield "runtime/" + name, content
+    if set(installer.RUNTIME_DLLS) - native.keys():
+        raise ValueError("构建环境缺少 x64 VC++ 运行库。")
+    yield "build/native.json", json.dumps(native, sort_keys=True).encode("ascii")
 
 
 def publish(path):

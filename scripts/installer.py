@@ -1,4 +1,6 @@
 """First run and repair for the Windows Workshop package. No system installs."""
+from contextlib import redirect_stdout, redirect_stderr
+from datetime import datetime
 import hashlib
 from http.client import HTTPException
 import json
@@ -8,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
+from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
@@ -22,6 +26,7 @@ ITEMS = {
     "communicationmod": ("2131373661", "CommunicationMod.jar"),
 }
 MTS_CLASS = "com/evacipated/cardcrawl/modthespire/steam/SteamWorkshop"
+RUNTIME_DLLS = ("vcruntime140.dll", "vcruntime140_1.dll")
 BRIDGE = "mods/BridgeLocal.jar"
 COMPILER = "build/ecj-3.26.0.jar"
 ECJ_PATH = "org/eclipse/jdt/ecj/3.26.0/ecj-3.26.0.jar"
@@ -41,17 +46,59 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_launcher(base):
+    exe = base / "ApotheosisLauncher.exe"
+    manifest = base / "build/native.json"
+    if not manifest.is_file():
+        raise ValueError("缺少启动器校验清单，请完整解压同一版本的 ZIP。")
+    expected = json.loads(manifest.read_bytes())
+    if not isinstance(expected, dict) or not exe.is_file() or digest(exe) != expected.get(exe.name):
+        raise ValueError("启动器缺失或损坏，请完整解压同一版本的 ZIP。")
+    for name in RUNTIME_DLLS:
+        target = base / name
+        if target.is_file() and digest(target) == expected.get(name):
+            continue
+        source = base / "runtime" / name
+        if not source.is_file() or digest(source) != expected.get(name):
+            raise ValueError(f"运行库 {name} 缺失或损坏，请重新完整解压 ZIP。")
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
+            staged = Path(tmp) / name
+            shutil.copyfile(source, staged)
+            staged.replace(target)
+        print(f"  已恢复启动器运行库 {name}")
+    try:
+        result = subprocess.run([exe, "--check-runtime"], cwd=base, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"无法加载启动器，请检查 Windows x64 环境和解压目录权限。{exc}") from exc
+    if result.returncode:
+        raise ValueError(f"启动器依赖检查失败（0x{result.returncode & 0xffffffff:08X}），"
+                         "请重新解压，检查系统组件和安全软件的隔离记录。")
+
+
+def model_urls(name):
+    path = f"models/{name}/agent.npz"
+    return [
+        f"https://raw.githubusercontent.com/StS-Apotheosis/Apotheosis/{COMMIT}/{path}",
+        f"https://api.github.com/repos/StS-Apotheosis/Apotheosis/contents/{path}?ref={COMMIT}",
+    ]
+
+
 def fetch(path, expected, urls):
-    """Publish only verified bytes; retry on a fresh connection after an interruption."""
+    """Only publish a complete, verified file. Keep the old file until replacement."""
     if path.is_file() and digest(path) == expected:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    for url in urls:
-        print(f"  下载 {url}")
+    for index, url in enumerate(urls, 1):
+        host = urlsplit(url).hostname
+        source = "主源" if index == 1 else "切换备用源"
+        print(f"  {source} {index}/{len(urls)} · {host} · {path.parent.name}/{path.name}")
+        request = urllib.request.Request(url)
+        if host == "api.github.com":
+            request.add_header("Accept", "application/vnd.github.raw+json")
         try:
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
                 part = Path(tmp) / "download"
-                with urllib.request.urlopen(url, timeout=45) as response, part.open("wb") as out:
+                with urllib.request.urlopen(request, timeout=20) as response, part.open("wb") as out:
                     count = 0
                     while block := response.read(1024 * 1024):
                         count += len(block)
@@ -65,8 +112,9 @@ def fetch(path, expected, urls):
                 part.replace(path)
                 return
         except (OSError, ValueError, HTTPException) as exc:
-            print(f"\n  下载未完成：{exc}")
-    raise ValueError(f"{path.parent.name}/{path.name} 下载失败。请检查网络后再次双击，或使用完整安装包。")
+            print(f"\n  {host} 下载未完成：{exc}")
+    raise ValueError(f"{path.parent.name}/{path.name} 下载失败。请检查网络和磁盘空间，再双击重试。"
+                     "已校验的文件将保留，也可将完整安装版解压到新目录。")
 
 
 def compiler(path):
@@ -166,8 +214,8 @@ def compile_mods(base, game, java, mods):
 
 def install(base, setup, gamedir, launch, selected=None):
     print("Apotheosis 中文启动器  |  安装与检查\n[1/4] 检查游戏和三个创意工坊模组")
-    if not (base / "ApotheosisLauncher.exe").is_file():
-        raise ValueError("缺少启动器，请将整个 ZIP 解压到新文件夹。")
+    print("  正在检查启动器及运行库")
+    check_launcher(base)
     if ";" in str(base) or launch.spaced_path(base / "runtime/python.exe"):
         raise ValueError(r"请将整个文件夹移到无空格和分号的短路径，如 D:\Apotheosis-CN。")
     libraries = setup.steam_libraries()
@@ -189,8 +237,7 @@ def install(base, setup, gamedir, launch, selected=None):
     import sts_env._native
     for name, sha in WEIGHTS.items():
         rel = f"models/{name}/agent.npz"
-        url = f"https://raw.githubusercontent.com/StS-Apotheosis/Apotheosis/{COMMIT}/{rel}"
-        fetch(base / "Apotheosis" / rel, sha, [url, url])
+        fetch(base / "Apotheosis" / rel, sha, model_urls(name))
     print("[3/4] 准备本地模组，不改动 Steam 和创意工坊文件")
     compile_mods(base, jar, java, mods)
     print("[4/4] 检查本机配置")
@@ -199,14 +246,46 @@ def install(base, setup, gamedir, launch, selected=None):
     print("已就绪。下次仍可双击同一个入口。")
 
 
-if __name__ == "__main__":
+class SetupOutput:
+    def __init__(self, console, log):
+        self.console = console
+        self.log = log
+
+    def write(self, text):
+        if not text.startswith("\r"):  # Do not log every MiB progress refresh.
+            self.log.write(text)
+        return self.console.write(text)
+
+    def flush(self):
+        self.log.flush()
+        self.console.flush()
+
+
+def main():
+    log = Path(__file__).resolve().parents[1] / "logs/install.log"
     try:
-        import setup_game
-        from sts_bridge import gamedir, launch
-        from project_paths import BASE
         from run_guard import reserve
-        args = [Path(arg).resolve() for arg in sys.argv[1:] if arg != "--check"]
         with reserve():
-            install(BASE, setup_game, gamedir, launch, args[0] if args else None)
-    except (ValueError, OSError, ImportError, subprocess.TimeoutExpired, zipfile.BadZipFile) as exc:
-        sys.exit(f"\n安装未完成：{exc}")
+            log.parent.mkdir(exist_ok=True)
+            with log.open("w", encoding="utf8", buffering=1) as stream, \
+                    redirect_stdout(SetupOutput(sys.stdout, stream)), \
+                    redirect_stderr(SetupOutput(sys.stderr, stream)):
+                stream.write(f"{datetime.now().isoformat(timespec='seconds')}\n")
+                try:
+                    import setup_game
+                    from sts_bridge import gamedir, launch
+                    from project_paths import BASE
+                    args = [Path(arg).resolve() for arg in sys.argv[1:] if arg != "--check"]
+                    install(BASE, setup_game, gamedir, launch, args[0] if args else None)
+                except Exception as exc:
+                    traceback.print_exc(file=stream)
+                    print(f"\n安装未完成：{exc}\n详细日志：{log}", file=sys.stderr)
+                    return 1
+    except (OSError, ImportError) as exc:
+        print(f"无法开始安装：{exc}\n请关闭已有对局，确认 ZIP 已完整解压到可写目录。", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

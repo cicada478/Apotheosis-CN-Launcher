@@ -2,9 +2,9 @@
 
 Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://github.com/StS-Apotheosis/Apotheosis) 辅助《杀戮尖塔》一代铁甲战士出牌、自动游玩和逐层复盘。
 
-**v0.2.0 工坊版**　[下载完整安装版（推荐，约 180 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.0/Apotheosis-CN-Setup.zip) · [下载联网安装版（约 31 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.0/Apotheosis-CN-Setup-Web.zip)
+**v0.2.1 工坊版**　[下载完整安装版（推荐，约 180 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.1/Apotheosis-CN-Setup.zip) · [下载联网安装版（约 31 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.1/Apotheosis-CN-Setup-Web.zip)
 
-[安装与排错](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.0) · [从源码构建](docs/开发与构建.md)
+[安装与排错](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.1) · [从源码构建](docs/开发与构建.md)
 
 ## ✨ 项目简介
 
@@ -20,7 +20,7 @@ Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://g
 
 ### 安装
 
-1. 选择上方一个安装包。**完整版**已带齐模型和编译器，前置就绪后可离线安装。**联网版**首次运行需再下载约 149 MiB。两版功能相同，无需另装 Python、JDK 或 Rust。
+1. 选择上方一个安装包。**完整版**已带齐模型和编译器，前置就绪后可离线安装。**联网版**首次运行需再下载约 149 MiB。两版均自带启动器运行库，无需另装 Python、JDK 或 Rust。
 2. 把 ZIP 完整解压到可写的新文件夹，保留旁边的 `program` 目录。GitHub 的 `Source code` 是开发者源码包。
 3. 双击 **`一键安装并启动.cmd`**。以后也用这个入口，文件没有变化时会跳过下载和编译。
 
@@ -30,7 +30,7 @@ Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://g
 
 ### 预期结果
 
-安装窗口显示「已就绪」后自动打开中文启动器。开局后能看到游戏窗口和 AI 提示。若卡在某一步，按[安装排错表](docs/环境配置.md#trouble)检查。
+安装窗口显示「已就绪」后自动打开中文启动器。开局后能看到游戏窗口和 AI 提示。安装失败时请查看 `program/logs/install.log`，按[安装排错表](docs/环境配置.md#trouble)检查。
 
 ## 📖 使用方法
 
