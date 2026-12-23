@@ -2,9 +2,7 @@
 
 Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://github.com/StS-Apotheosis/Apotheosis) 辅助《杀戮尖塔》一代铁甲战士出牌、自动游玩和逐层复盘。
 
-**v0.2.1 工坊版**　[下载完整安装版（推荐，约 180 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.1/Apotheosis-CN-Setup.zip) · [下载联网安装版（约 31 MiB）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/download/v0.2.1/Apotheosis-CN-Setup-Web.zip)
-
-[安装与排错](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.1) · [从源码构建](docs/开发与构建.md)
+[快速开始](#-快速开始) · [安装与排错](docs/环境配置.md) · [使用说明](docs/使用说明.md) · [版本说明](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/latest) · [从源码构建](docs/开发与构建.md)
 
 ## ✨ 项目简介
 
@@ -16,13 +14,36 @@ Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://g
 
 ### 环境要求
 
-安装 Steam 版《杀戮尖塔》一代，订阅 [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445)、[BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019) 和 [CommunicationMod 1.2.1](https://steamcommunity.com/sharedfiles/filedetails/?id=2131373661)。等待 Steam 下载完成，进入游戏主菜单一次后退出。
+安装 Steam 版《杀戮尖塔》一代，并在创意工坊订阅以下三个模组。
+
+- [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445)
+- [BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019)
+- [CommunicationMod 1.2.1](https://steamcommunity.com/sharedfiles/filedetails/?id=2131373661)
+
+等 Steam 下载完成，启动游戏。看到主菜单后即可退出。
 
 ### 安装
 
-1. 选择上方一个安装包。**完整版**已带齐模型和编译器，前置就绪后可离线安装。**联网版**首次运行需再下载约 149 MiB。两版均自带启动器运行库，无需另装 Python、JDK 或 Rust。
-2. 把 ZIP 完整解压到可写的新文件夹，保留旁边的 `program` 目录。GitHub 的 `Source code` 是开发者源码包。
-3. 双击 **`一键安装并启动.cmd`**。以后也用这个入口，文件没有变化时会跳过下载和编译。
+**[v0.2.1 工坊一键安装版](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.1)**
+
+任选一个安装包下载。两版功能相同，均自带启动器运行库，无需另装 Python、JDK 或 Rust。
+
+| 下载安装包 | 文件大小 | 首次安装 |
+| --- | ---: | --- |
+| **[📦 完整安装版（推荐）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/latest/download/Apotheosis-CN-Setup.zip)** | 约 180 MiB | 已包含模型和编译器，游戏和模组就绪后可离线安装 |
+| [🌐 联网安装版](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/latest/download/Apotheosis-CN-Setup-Web.zip) | 约 31 MiB | 首次运行自动下载约 149 MiB，下载失败会切换备用源 |
+
+> [!IMPORTANT]
+> 请下载上表中的 ZIP。GitHub 自动生成的 `Source code` 源码包不含启动器和运行环境。
+
+1. 将 ZIP 完整解压到可写的新文件夹，保留其中的 `program` 文件夹。
+2. 双击 **`一键安装并启动.cmd`**。
+3. 等待脚本检查环境、准备依赖并编译模组。看到「已就绪」后，中文启动器会自动打开。
+
+> [!TIP]
+> 以后仍然双击 `一键安装并启动.cmd`。文件没有变化时，脚本会跳过下载和编译。
+
+如果安装失败，请查看 `program/logs/install.log`，并按[安装排错表](docs/环境配置.md#trouble)检查。
 
 ### 首次运行
 
@@ -30,7 +51,7 @@ Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://g
 
 ### 预期结果
 
-安装窗口显示「已就绪」后自动打开中文启动器。开局后能看到游戏窗口和 AI 提示。安装失败时请查看 `program/logs/install.log`，按[安装排错表](docs/环境配置.md#trouble)检查。
+游戏窗口打开后，进入对局即可看到 AI 的中文决策提示。
 
 ## 📖 使用方法
 
