@@ -24,7 +24,7 @@ Windows x64 上的非官方中文启动器。使用 [Apotheosis 1.6.0](https://g
 
 ### 安装
 
-**[v0.2.1 工坊一键安装版](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/tag/v0.2.1)**
+**[工坊一键安装版（最新正式版）](https://github.com/cicada478/Apotheosis-CN-Launcher/releases/latest)**
 
 任选一个安装包下载。两版功能相同，均自带启动器运行库，无需另装 Python、JDK 或 Rust。
 
