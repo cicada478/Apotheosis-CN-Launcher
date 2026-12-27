@@ -26,6 +26,11 @@ def run_locked(args):
             args.remove(name)
             return True
         return False
+    drill = args[1:] if args[:1] == ["--drill"] else None
+    if drill is not None:
+        if len(drill)!=3:
+            raise ValueError("无效练习参数")
+        args = []
     personal = flag("--personal")
     steam = flag("--steam") or personal
     awards = flag("--achievements")
@@ -39,7 +44,8 @@ def run_locked(args):
     if awards and not personal:
         raise SystemExit("成就仅支持个人进度模式随机新局")
     env = os.environ.copy()
-    env.pop("APO_SESSION",None)
+    for k in ("APO_SESSION","APO_PRACTICE","APO_HIDE_HINTS"):
+        env.pop(k,None)
     env["APO_CUSTOM_SEED"]=str(int(any(a=="--seed" or a.startswith("--seed=") for a in args)))
     env["PYTHONPATH"]=str(APP)+os.pathsep+env.get("PYTHONPATH","")
     env.pop("APO_PROFILE",None)
@@ -65,6 +71,13 @@ def run_locked(args):
         time.sleep(1)
         if call(*setup):
             return receipt(env,1,reason="环境检查失败")
+    if drill is not None:
+        from practice import run
+        try:
+            code = run(ROOT, *drill, env, call)
+        except (ValueError, OSError) as exc:
+            return receipt(env, 1, reason=str(exc))
+        return receipt(env, code, sync="独立练习，未同步")
     if not personal:
         code=supervise(ROOT,env,args,call,config.sl,config.sl_limit)
         return receipt(env,code)

@@ -18,8 +18,12 @@ def classify(out,code):
     rc=read(out/'exit.json')
     why=str(result.get('why') or '')
     game=out/'game.log'
+    if result.get('ok') and result.get('outcome')=='PRACTICE':
+        return 'practice','练习完成'
     if result.get('ok') and result.get('outcome') in ('VICTORY','DEATH'):
         return ('victory','胜利') if result['outcome']=='VICTORY' else ('death','阵亡')
+    if result.get('class')=='attach' and read(out/'job.json',{}).get('practice'):
+        return 'attach','AI 无法恢复此局面，请尝试手动练习或选择其他起点'
     if (out/'timeout.flag').exists():
         return 'timeout','运行超时'
     if fault({}, {},rc)=='JVM crash':
@@ -75,7 +79,7 @@ def final_status(text):
                 status+=' · '+r['reason'][:80]
             if '[stopped]' in text:
                 status+=' · 请查看异常报告'
-            return status, r['kind'] not in ('victory','death','manual','closed') or r['sync']=='同步失败'
+            return status, r['kind'] not in ('victory','death','practice','manual','closed') or r['sync']=='同步失败'
         except (KeyError,ValueError,TypeError):
             continue
     return None

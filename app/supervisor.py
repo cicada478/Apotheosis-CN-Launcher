@@ -144,6 +144,9 @@ def supervise(root,env,args,call,policy="off",limit=2):
             (result.get("outcome")=="DEATH" and not was_human))
         note("segment",run=out.name,status=result.get("outcome") or result.get("why") or code,
              recovery_loads=sum(faults.values()),active_loads=active)
+        # A drill is one attempt. Never relaunch it as a normal game on failure.
+        if env.get("APO_PRACTICE"):
+            return code
         if not why and not proactive:
             return code
         floor=game.get("floor") or result.get("floor")

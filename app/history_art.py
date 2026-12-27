@@ -88,17 +88,31 @@ class Art:
         self.events={}
         self.monsters={}
         self.portraits={}
+        self.icons={}
         self.jar=None
         try:
             self.jar=zipfile.ZipFile(base/'lib/desktop-1.0.jar')
-            for k in ('cards','relics','events','monsters'):
-                setattr(self,k,json.loads(self.jar.read('localization/zhs/'+k+'.json')))
-            for n in self.jar.namelist():
-                if re.match('images/1024Portraits/(red|colorless|curse)/.*png$',n):
-                    self.portraits[norm(Path(n).stem)]=n
+            self.load_assets(self.jar)
         except (KeyError,OSError,zipfile.BadZipFile,ValueError):
             pass
         w.bind('<Destroy>',lambda e:self.jar.close() if e.widget==w and self.jar else None,add='+')
+
+    def icon_path(self, key):
+        k = norm({'White Beast Statue':'WhiteBeast','WingedGreaves':'WingBoots'}.get(key, key))
+        return self.icons.get(k) or self.icons.get(k.removeprefix('the'))
+
+    def load_assets(self, z):
+        for k in ('cards','relics','events','monsters'):
+            setattr(self, k, json.loads(z.read('localization/zhs/'+k+'.json')))
+        self.portraits = {norm(Path(n).stem):n for n in z.namelist()
+                          if re.match('images/1024Portraits/(red|colorless|curse)/.*png$', n)}
+        self.icons = {norm(Path(n).stem):n for n in z.namelist()
+                      if re.fullmatch('images/relics/[^/]+[.]png', n)}
+        for n in z.namelist():
+            if n.startswith('com/megacrit/cardcrawl/relics/') and n.endswith('.class'):
+                match = re.search(rb'([a-zA-Z0-9_]+)[.]png', z.read(n))
+                if match and norm(match[1].decode()) in self.icons:
+                    self.icons[norm(Path(n).stem)] = self.icons[norm(match[1].decode())]
 
     def photo(self,name,width,height,style='fit'):
         key=(name,width,height,style)

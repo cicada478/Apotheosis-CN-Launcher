@@ -240,6 +240,11 @@ fn run() -> Result<()> {
                                             || state.get("floors").is_some();
                                         app.receive(state);
                                         if redraw {
+                                            if let Some(win)=app.history {
+                                                let _=win.update(cx, |h,_,cx|{
+                                                    h.practice_progress(&app.state,app.running(),cx)
+                                                });
+                                            }
                                             cx.notify()
                                         }
                                     })

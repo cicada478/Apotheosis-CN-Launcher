@@ -1,6 +1,6 @@
 from run_guard import spawn
 from run_receipt import final_status
-import os, re, subprocess, tkinter as tk
+import os, re, tkinter as tk
 from tkinter import ttk, messagebox
 from project_paths import BASE, ROOT, PY, RUNNER, LOG
 from personal import Profile
@@ -145,7 +145,7 @@ logs=ROOT/'runs/bridge'
 def poll():
     code=proc.poll()
     text=LOG.read_text('utf8',errors='replace') if LOG.exists() else ''
-    matches=re.findall(r'\[launch\] (desktop_\d+):',text)
+    matches=re.findall(r'\[launch\] ((?:desktop|practice)_\d+):',text)
     app.session = session_from_log(ROOT, text)
     stops=re.findall(r"\[stopped\] \{'reason': '([^']+)'",text)
     issues=re.findall(r"\[diagnosis\] \{'floor': (\d+), 'label': '([^']+)'",text)
@@ -175,7 +175,7 @@ def poll():
         g=d/'game.log'
         content=g.read_text('utf8',errors='replace')[-500000:] if g.exists() else ''
         if 'Steam API initialized successfully' in content: app.connected=True
-        status='独立模式'
+        status='独立练习' if d.name.startswith('practice_') else '独立模式'
         if app.online:
             status='Steam 已连接' if app.connected else ('Steam 连接失败' if 'Steam API failed' in content else '正在连接 Steam')
         count=d/'steps.ndjson'
@@ -220,12 +220,23 @@ def start():
     elif steam.get(): args+=['--steam']
     if award.get(): args+=['--achievements']
     args+=['--sl',('off','battle','global')[sl.current()],'--sl-limit',limit.get()]
+    launch_args(args)
+
+def launch_practice(token,mode):
+    from practice import command
+    try:
+        launch_args(command(token,mode,window.get()),True)
+    except (ValueError,OSError) as exc:
+        messagebox.showwarning('无法练习',str(exc))
+app.launch_practice=launch_practice
+
+def launch_args(args,drill=False):
     global proc
     try:
-        proc=spawn(args,BASE,LOG,('30','60','manual','0')[finish.current()])
+        proc=spawn(args,BASE,LOG,'0' if drill else ('30','60','manual','0')[finish.current()])
     except OSError as exc:
         return messagebox.showerror('启动失败',str(exc))
-    app.online=steam.get()
+    app.online=not drill and steam.get()
     finish.config(state='disabled')
     app.session=None
     sl.config(state='disabled')
@@ -240,7 +251,7 @@ def open_log():
     if LOG.exists(): os.startfile(LOG)
     else: messagebox.showinfo('启动日志','首次启动游戏后会生成日志。')
 button(actions,'启动日志',open_log).pack(side='left')
-from battle_history import show_history
+from legacy_history import show_history
 button(actions,'战绩统计',lambda:show_history(app,BASE)).pack(side='left',padx=8)
 def backups():
     folder=BASE/'个人进度'

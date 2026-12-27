@@ -4,7 +4,6 @@ from run_guard import spawn
 from run_receipt import final_status
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime
 
@@ -72,9 +71,14 @@ class Session:
     def start(self, req):
         if self.proc is not None:
             raise ValueError('游戏正在运行。')
-        args, wait = command(req)
+        if req.get('drill'):
+            from practice import command as practice_command
+            args = practice_command(req['drill'],req['mode'],WINDOWS[req['values'][3]])
+            wait = '0'
+        else:
+            args, wait = command(req)
         self.proc=spawn(args,BASE,LOG,wait)
-        self.online = bool(req['values'][6])
+        self.online = not req.get('drill') and bool(req['values'][6])
         self.manual = wait == 'manual'
         self.session = self.out = None
         self.connected = self.reloadable = False
@@ -87,7 +91,7 @@ class Session:
         code = self.proc.poll()
         self.reloadable = False
         text = LOG.read_text('utf8', errors='replace') if LOG.exists() else ''
-        runs = re.findall(r'\[launch\] (desktop_\d+):', text)
+        runs = re.findall(r'\[launch\] ((?:desktop|practice)_\d+):', text)
         self.session = session_from_log(ROOT, text)
         issues = re.findall(r"\[diagnosis\] \{'floor': (\d+), 'label': '([^']+)'", text)
         issue = '第 %s 层 · %s' % issues[-1] if issues else ''
@@ -105,7 +109,7 @@ class Session:
                 self.status,self.warning=finished
             if code and self.warning:
                 stage = '游戏运行' if runs else ('创建对局' if self.session else '启动准备')
-                if not runs:
+                if not runs and not finished:
                     self.status = f'{stage}失败（退出码 {code}），请查看启动日志'
                 try:
                     folder = LOG.parent/'启动失败日志'
@@ -132,7 +136,7 @@ class Session:
             return
         cfg = read(self.session/'policy.json', {})
         self.reloadable = cfg.get('policy','off') != 'off' and cfg.get('remaining',0) > 0
-        status = '独立模式'
+        status = '隔离练习' if d.name.startswith('practice_') else '独立模式'
         if self.online:
             game = d/'game.log'
             content = ''

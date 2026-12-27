@@ -8,14 +8,14 @@ index 2595761..42b3bef 100644
  /models/torch/*.pt
 +/bridge-steam/
 diff --git a/java/bridge-mod/src/selfsts/bridge/Advisor.java b/java/bridge-mod/src/selfsts/bridge/Advisor.java
-index b168e63..6f71353 100644
+index b168e63..e4ef430 100644
 --- a/java/bridge-mod/src/selfsts/bridge/Advisor.java
 +++ b/java/bridge-mod/src/selfsts/bridge/Advisor.java
 @@ -107,6 +107,48 @@ public final class Advisor implements PostUpdateSubscriber, OnCardUseSubscriber
    /** Who plays: the agent (true) or the human (false). Written by the hotkey alone, on the game's thread. */
    public static volatile boolean autoplay = !"off".equalsIgnoreCase(System.getProperty(AUTOPLAY_PROPERTY, "on"));
    private static int key = Input.Keys.P;
-+  static volatile boolean hintsEnabled = true;
++  static volatile boolean hintsEnabled = !"1".equals(System.getenv("APO_HIDE_HINTS"));
 +  static volatile long lastHintSeq = -1;
 +  static volatile int controlSeq;
 +  private static int controlFloor = -1;
@@ -304,7 +304,7 @@ index 8e8d796..e47a395 100644
  
  def win_of(job: dict, net) -> dict | None:
 diff --git a/python/sts_bridge/agent.py b/python/sts_bridge/agent.py
-index a3b1c0e..fdb1c64 100644
+index a3b1c0e..19950c4 100644
 --- a/python/sts_bridge/agent.py
 +++ b/python/sts_bridge/agent.py
 @@ -21,6 +21,7 @@ import traceback
@@ -359,7 +359,31 @@ index a3b1c0e..fdb1c64 100644
  
          logits = net.logits
      else:
-@@ -1798,10 +1815,13 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -1308,6 +1325,14 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+         stands still, so the human sees the network's pick again within a poll or two), else half a second."""
+         return POLL_FRAMES if wide and recovery != "off" and rq.pending is not None else 30
+
++    def practice_boundary(message):
++        # During attachment or lost tracking only the real game can tell us to stop.
++        drill = job.get("practice")
++        if not drill:
++            return None
++        from .continuity import live_result
++        return live_result(drill, (message or {}).get("game_state") or {})
++
+     def lost_run(why: str, **extra) -> dict:
+         """The agent can no longer follow a run the human holds: said on the panel and in the log, the evidence
+         written as a divergence's (``divergence.json``, class ``advisor``), and the report returned only once the game
+@@ -1323,6 +1348,8 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+             recover_poll(msg, why)  # (asked at once: the reply rides the first poll's answer where the game stands still)
+         while True:
+             nxt = poll(lost_frames())
++            if end := practice_boundary(nxt):
++                return end
+             if nxt is None:
+                 return rep
+             if "error" in nxt or not nxt.get("in_game", True) or "game_state" not in nxt \
+@@ -1798,10 +1825,13 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                  nxt = poll(lost_frames())  # (lost: the recovery's poll, which a mod of version 21 always answers)
              if nxt is None:
                  return report("the game closed stdin")
@@ -375,7 +399,7 @@ index a3b1c0e..fdb1c64 100644
              if not unexplained(sh.replica, nxt):  # the game stands at this decision
                  strange = 0
                  msg = nxt
-@@ -1885,10 +1905,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -1885,10 +1915,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                  rec, note = adv.rec, None
                  label = describe(steps_[0][2], kind, gs, eng) if gs is not None else None
                  if rec and rec["options"] and rec["top"] != steps_[0][0] and eng["room"]["phase"] != "COMBAT":
@@ -388,14 +412,16 @@ index a3b1c0e..fdb1c64 100644
                      adv.played(a, x, label if n == 0 else None)
                      if masked:
                          link.log(f"advisor: you played {x!r} at decision {decision_index(sh)} (floor {eng['run']['floor']}), "
-@@ -1951,6 +1972,27 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -1951,6 +1982,32 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
          nonlocal msg
          polls, said = 0, None
          human = adv is not None and not autoplay(msg)  # a human has held the run since the load
 +        if not human and (job.get("resume") or {}).get("floor")==51:
 +            import os as _os
-+            if _os.getenv("APO_PERSONAL_RANDOM")=="1":
++            if _os.getenv("APO_PERSONAL_RANDOM")=="1" or job.get("practice"):
 +                for _ in range(24):
++                    if end := practice_boundary(msg):
++                        return end
 +                    gs=(msg or {}).get("game_state") or {}
 +                    ss=gs.get("screen_state") or {}
 +                    if gs.get("screen_type")=="GAME_OVER":
@@ -405,9 +431,12 @@ index a3b1c0e..fdb1c64 100644
 +                                "floor":51,"hp":gs.get("current_hp"),"inputs":0,"decisions":0}
 +                    if gs.get("floor")!=51 or ss.get("event_id")!="Spire Heart":
 +                        break
++                    if job.get("practice") and adv is not None and not autoplay(msg):
++                        human = True
++                        break
 +                    cmds=msg.get("available_commands",[])
 +                    cmd="choose 0" if "choose" in cmds and len(gs.get("choice_list") or [])==1 else "wait 30"
-+                    link.log("personal: continuing heart dialog "+cmd)
++                    link.log("attach: continuing heart dialog "+cmd)
 +                    link.pace(0.8)
 +                    link.send(cmd)
 +                    msg=link.recv()
@@ -416,7 +445,7 @@ index a3b1c0e..fdb1c64 100644
  
          def given_up(rep: dict) -> dict:
              """The attach given up (``rep``, the run's result): returned at once while nobody holds the run; under a
-@@ -1960,7 +2002,7 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -1960,9 +2017,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
              if not human:
                  return rep
              link.log(f"attach: the bot cannot join this run ({rep.get('why')}): play on, the run is reported when it ends")
@@ -424,8 +453,12 @@ index a3b1c0e..fdb1c64 100644
 +            adv.lost(str(rep.get("why")), ui("The bot cannot join this run: play on", "AI 无法接管本局，请继续手动操作"))
              while True:
                  nxt = poll(30)
++                if end := practice_boundary(nxt):
++                    return end
                  if nxt is None or "error" in nxt or not nxt.get("in_game", True) or "game_state" not in nxt \
-@@ -1989,8 +2031,10 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                         or nxt["game_state"].get("screen_type") == "GAME_OVER":
+                     return rep
+@@ -1989,8 +2048,10 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                          said = where
                          link.log(f"attach: the game shows {where}, which the bot cannot read yet: waiting while you "
                                   "play; the bot takes over at the next decision it can read")
@@ -438,7 +471,16 @@ index a3b1c0e..fdb1c64 100644
              if rq.stopped:
                  return given_up({"ok": False, "class": "attach", "why": f"the game's state could not be adopted "
                                   f"({recover.MAX_FAILURES} failures in a row: recover.ndjson)", **rq.result(sh)})
-@@ -2043,6 +2087,8 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -2012,6 +2073,8 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                     return {"ok": False, "class": "manual", "why": "the game left the run before the bot joined it"}
+                 continue
+             msg = nxt
++            if end := practice_boundary(msg):
++                return end
+             if msg["game_state"].get("screen_type") == "GAME_OVER":
+                 return {"ok": False, "class": "manual", "why": "the run ended in the game before the bot joined it"}
+             human = human or (adv is not None and not autoplay(msg))
+@@ -2043,6 +2106,8 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
      relost = None  # why the agent is still lost after an adoption that did not explain the game (`_Adopted`)
      confirm_auto = False  # the next step of the env's own is the first after an adoption under the human's hand
      probed = -1  # the decision of the last request under autoplay (`probe`: once a decision)
@@ -447,7 +489,7 @@ index a3b1c0e..fdb1c64 100644
      if joined is not None:
          # The resumed run joined (`attach_adopt`): the loop starts at the adopted decision as after any adoption (its
          # `_Adopted` branch below): the env's auto chain there sent and checked, by the human's rules while a human
-@@ -2166,6 +2212,9 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -2166,6 +2231,9 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                      link.send(cmd)
                      pace.sent()
                      msg = link.recv()
@@ -457,7 +499,7 @@ index a3b1c0e..fdb1c64 100644
                      if msg is None:
                          return report("the game closed stdin", input=x, command=cmd)
                  refused = None
-@@ -2266,6 +2315,75 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -2266,6 +2334,75 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                      return fail(f"the game refused {cmd!r}: {msg['error']}", input=x, command=cmd, diffs=diffs)
                  if diffs and in_hand and last:
                      diffs = []  # (`advise` reads the message against the replica itself)
@@ -533,7 +575,7 @@ index a3b1c0e..fdb1c64 100644
                  if diffs:
                      soul_only = soul_failed and all(d.startswith("card cost") for d in diffs)
                      why = f"divergence: The Courier's restock not resynced: {courier_failed}" if courier_failed else \
-@@ -2312,6 +2430,30 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -2312,7 +2449,38 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
  
                      result.update(final_act=True, keys=_keys_held(st),
                                    heart_killed=result["outcome"] == "VICTORY" and heart_killed(st))
@@ -562,9 +604,17 @@ index a3b1c0e..fdb1c64 100644
 +                        link.send(command)
 +                        msg=link.recv()
                  return result
++            if job.get("practice"):
++                from .continuity import drill_complete
++                state = sh.replica_state()
++                if drill_complete(job["practice"], state["run"]["floor"], sh.replica.kind, bool(sh.actions)):
++                    return {"ok": True, "outcome": "PRACTICE", "floor": state["run"]["floor"],
++                            "hp": state["player"]["hp"], "decisions": decision_index(sh),
++                            "inputs": input_index(sh)}
              if wtrack is not None and tracked != decision_index(sh):
                  point = wtrack.decision(sh)  # (a map selection screen's W, a turn start's V; reads the shadow only, never raises)
-@@ -2340,15 +2482,22 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+                 tracked = decision_index(sh)  # (once a decision: the key pressed while the agent thought comes back here)
+@@ -2340,15 +2508,22 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
                      continue
              in_hand = False
              d = decision_index(sh)
@@ -589,7 +639,7 @@ index a3b1c0e..fdb1c64 100644
              n_rec = len(player.records) if player is not None else 0
              thought = time.monotonic()
              try:
-@@ -2392,6 +2541,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
+@@ -2392,6 +2567,11 @@ def _play(job, link, sh, choose, taker, hud, out, steps, full, final_act, predic
              if hud is not None:
                  hud.decision(sh, msg, a, took["chosen"] if took is not None else None,
                               search=player.hud() if player is not None else None)
@@ -885,7 +935,7 @@ index 7eba23b..b807e70 100644
                  self.cond.notify()
              time.sleep(MIN_INTERVAL + 0.1)
 diff --git a/python/sts_bridge/launch.py b/python/sts_bridge/launch.py
-index 7337aee..b2fad30 100644
+index 7337aee..3e21afd 100644
 --- a/python/sts_bridge/launch.py
 +++ b/python/sts_bridge/launch.py
 @@ -899,6 +899,26 @@ def taskkill_command(pid: int) -> list[str]:
@@ -927,9 +977,18 @@ index 7337aee..b2fad30 100644
      job = {
          "mode": args.mode,
          "seed": seed_str,
-@@ -1362,6 +1386,12 @@ def main(argv: list[str] | None = None) -> int:
+@@ -1361,7 +1385,21 @@ def main(argv: list[str] | None = None) -> int:
+             args.recover_check = args.recover_adopt_every = 0
              for k in ("recover", "recover_check", "recover_adopt_every", "canon_port"):
                  job.pop(k, None)
++    if os.environ.get("APO_PRACTICE"):
++        drill = json.loads(os.environ["APO_PRACTICE"])
++        if (resume is None or job["resume"]["sha256"] != drill["sha"]
++                or any(resume["facts"][k] != drill[k] for k in ("floor", "seed"))
++                or resume["facts"]["ascension"] != drill["asc"] or resume["facts"]["kind"] != drill["stage"]):
++            print("[launch] 练习起点与原始存档不匹配", flush=True)
++            return 2
++        job["practice"] = drill
      (out / "job.json").write_text(json.dumps(job, indent=2) + "\n")
 +    if os.environ.get("APO_SESSION"):
 +        personal = bool(os.environ.get("APO_PROFILE"))
@@ -940,7 +999,7 @@ index 7337aee..b2fad30 100644
  
      # Where the game's files are (`gamedir.game_files`: game.json, else a development checkout's ext-tools/), with a
      # development checkout's own game directory and bridge mod jar (SELFSTS_GAME_DIR, SELFSTS_MOD_JAR,
-@@ -1413,6 +1443,10 @@ def main(argv: list[str] | None = None) -> int:
+@@ -1413,6 +1451,10 @@ def main(argv: list[str] | None = None) -> int:
      # (and so the agent's and its workers') with the flag, and one left in the shell is removed without it. Only the
      # game's: this process makes no game, and the engine itself reads no environment (`agent_env`).
      env = agent_env(game, root, args.rng_fix)
@@ -951,7 +1010,7 @@ index 7337aee..b2fad30 100644
      try:
          cmd = jvm_command(files, game, port, args.open_portal, autoplay=not args.advise, rng_fix=args.rng_fix,
                            **({"continue_save": True} if resume is not None else {}))
-@@ -1464,11 +1498,22 @@ def main(argv: list[str] | None = None) -> int:
+@@ -1464,11 +1506,22 @@ def main(argv: list[str] | None = None) -> int:
      try:
          while True:
              agent_log.poll()
@@ -974,7 +1033,7 @@ index 7337aee..b2fad30 100644
                  break
              if proc.poll() is not None:
                  agent_log.poll()
-@@ -1479,12 +1524,15 @@ def main(argv: list[str] | None = None) -> int:
+@@ -1479,12 +1532,15 @@ def main(argv: list[str] | None = None) -> int:
                  # [ and ] keys; the agent's markers): the timeout is a watcher's from here.
                  human, deadline = True, max(deadline, started + ADVISE_TIMEOUT)
              if time.monotonic() > deadline:
@@ -1097,10 +1156,10 @@ index bb49a8c..6a85184 100644
  
 diff --git a/python/sts_bridge/continuity.py b/python/sts_bridge/continuity.py
 new file mode 100644
-index 0000000..3c901cd
+index 0000000..224f3fa
 --- /dev/null
 +++ b/python/sts_bridge/continuity.py
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,109 @@
 +"""Local recovery hooks. No game actions unless the wrapper opted into supervision."""
 +import json
 +import os
@@ -1184,12 +1243,38 @@ index 0000000..3c901cd
 +            (Path(os.environ["APO_SESSION"])/(digest+".json")).write_text(json.dumps(data),"utf8")
 +    except (ValueError,OSError):
 +        record("snapshot_unavailable",digest=digest)
++
++
++def drill_complete(drill, floor, kind, acted):
++    """Stop before another choice. A map exercise includes the route choice itself."""
++    if floor > drill["floor"]:
++        return True
++    if floor != drill["floor"] or drill["goal"] == "route":
++        return False
++    if drill["goal"] == "battle" and kind in ("COMBAT_REWARD", "BOSS_RELIC", "CARD_REWARD"):
++        return True
++    return kind == "MAP" and (acted or drill["stage"] == "enter")
++
++
++def live_result(drill, game):
++    """A human can leave a room before the replica can join its event dialogue."""
++    floor = game.get("floor")
++    if type(floor) is not int:
++        return None
++    screen = game.get("screen_type")
++    if screen == "GAME_OVER":
++        outcome = "VICTORY" if (game.get("screen_state") or {}).get("victory") else "DEATH"
++    elif drill_complete(drill, floor, screen, True):
++        outcome = "PRACTICE"
++    else:
++        return None
++    return dict(ok=True, outcome=outcome, floor=floor, hp=game.get("current_hp"), decisions=0, inputs=0)
 diff --git a/python/sts_bridge/decision_journal.py b/python/sts_bridge/decision_journal.py
 new file mode 100644
-index 0000000..d91d04c
+index 0000000..af83f0c
 --- /dev/null
 +++ b/python/sts_bridge/decision_journal.py
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,125 @@
 +"""Per-segment training journal. The policy distribution is not a predicted win rate."""
 +import json
 +import time
@@ -1202,12 +1287,49 @@ index 0000000..d91d04c
 +from .recover import decision_index
 +
 +
++def _hand_groups(gs, eng):
++    """Local hand slots only. Never persist card identities or consult hidden piles."""
++    hand = (gs.get("combat_state") or {}).get("hand") or []
++    if len(hand) < 2 or len({c.get("id") for c in hand}) == len(hand):
++        return {}
++    state = eng() if callable(eng) else eng
++    slots = state["player"]["hand"]
++    if len(slots) != len(hand):
++        return {}
++    groups = {}
++    for i, (visible, slot) in enumerate(zip(hand, slots)):
++        card = state["cards"][slot]
++        if (not visible.get("id") or visible["id"] == "RitualDagger"
++                or visible["id"] != card["id"] or visible["cost"] != card["cost_for_turn"]
++                or visible["upgrades"] != card["times_upgraded"]):
++            continue
++        # Preserve every modifier (including temporary cost and free play).
++        signature = [{k: v for k, v in obj.items() if k != "uuid"} for obj in (visible, card)]
++        groups.setdefault(json.dumps(signature, sort_keys=True), []).append(i)
++    return {i: group[0] for group in groups.values() if len(group) > 1 for i in group}
++
++
 +def distribution(p, mask, inputs, gs, kind, eng):
 +    lookup = dict(inputs)
 +    rows = []
++    slots = {}
++    if kind in ("COMBAT_TURN", "HAND_SELECT"):
++        try:
++            slots = _hand_groups(gs, eng)
++        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
++            pass  # An older bridge can still record ungrouped actions.
 +    for a in sorted(map(int, np.flatnonzero(mask)), key=lambda a: -p[a]):
 +        x = lookup.get(a)
 +        rows.append(dict(action=a, input=x, p=float(p[a]), label=describe(x, kind, gs, eng) if x else None))
++        parts = (x or "").split()
++        if parts[:1] == ["play"] and len(parts) == 3:
++            pos = parts[1]
++        elif parts[:2] == ["pick", "hand"] and len(parts) == 3:
++            pos = parts[2]
++        else:
++            continue
++        if pos.isdigit() and int(pos) in slots:
++            rows[-1]["same_card"] = slots[int(pos)]
 +    return rows
 +
 +
@@ -1242,7 +1364,7 @@ index 0000000..d91d04c
 +            return
 +        mod = (actual if actual is not None else gs).get('selfsts') or {}
 +        selected = next((o for o in options if o['action']==action), {})
-+        data = dict(version=1, time_ms=int(time.time()*1000), actor=actor, decision=decision,
++        data = dict(version=2, time_ms=int(time.time()*1000), actor=actor, decision=decision,
 +                    floor=gs.get('floor'), turn=(gs.get('combat_state') or {}).get('turn'),
 +                    kind=kind, screen=gs.get('screen_type'), action=int(action),
 +                    input=command or selected.get('input'), top=top, policy_top=policy_top,
@@ -1309,10 +1431,10 @@ index 0000000..24c8f03
 +}
 diff --git a/python/sts_bridge/tests/test_decision_journal.py b/python/sts_bridge/tests/test_decision_journal.py
 new file mode 100644
-index 0000000..74e4ca2
+index 0000000..eb36a56
 --- /dev/null
 +++ b/python/sts_bridge/tests/test_decision_journal.py
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,58 @@
 +import json
 +import tempfile
 +import unittest
@@ -1340,6 +1462,23 @@ index 0000000..74e4ca2
 +        self.assertEqual([o['action'] for o in options],[3,0,1])
 +        self.assertAlmostEqual(sum(o['p'] for o in options),1.)
 +        self.assertGreater(options[-1]['p'],0.)
++
++    def test_group_same_visible_and_engine_state_only(self):
++        v = dict(id="Strike_R", cost=1, upgrades=0, name="Strike")
++        c = dict(id="Strike_R", cost_for_turn=1, times_upgraded=0, misc=0, free_to_play_once=False)
++        gs = dict(combat_state=dict(hand=[dict(v, uuid="a"),dict(v, uuid="b")]))
++        eng = dict(player=dict(hand=[1,0]),cards=[dict(c, uuid=1),dict(c, uuid=2)])
++        def groups():
++            rows = distribution([.6,.4],np.array([1,1]),[(0,"play 0 t0"),(1,"play 1 t0")],
++                                gs,"COMBAT_TURN",lambda:eng)
++            return [r.get("same_card") for r in rows]
++        self.assertEqual(groups(),[0,0])
++        for field, value in [("misc",1),("times_upgraded",1),("free_to_play_once",True),("cost_for_turn",0)]:
++            eng["cards"][1][field] = value
++            self.assertEqual(groups(),[None,None])
++            eng["cards"][1][field] = c[field]
++        gs["combat_state"]["hand"][0]["exhausts"] = True
++        self.assertEqual(groups(),[None,None])
 +
 +    def test_human_visible_then_hidden(self):
 +        with tempfile.TemporaryDirectory() as tmp:

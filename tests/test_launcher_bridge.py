@@ -59,7 +59,7 @@ class LauncherTest(unittest.TestCase):
 
     def test_launch_and_finish(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(b,'LOG',Path(tmp)/'test.log'), \
-                patch.object(b.subprocess,'Popen') as spawn:
+                patch('run_guard.subprocess.Popen') as spawn:
             s = b.Session()
             self.v[5] = 3
             self.req['op'] = 'start'

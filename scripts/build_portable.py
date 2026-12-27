@@ -22,7 +22,7 @@ DIST = BASE / "dist"
 NAME = "Apotheosis-CN"
 APP_MODULES = """
     battle_history decision_stats floor_review history_art history_bridge launcher_bridge
-    personal project_paths recovery_info run_ai run_guard run_receipt supervisor
+    personal practice project_paths recovery_info run_ai run_guard run_receipt supervisor
 """.split()
 
 

@@ -1,20 +1,16 @@
 """Read game history on a dedicated worker. GPUI owns all windows and input."""
-from collections import Counter
 import json
 import os
-from pathlib import Path
-import re
 import sys
 import zipfile
 
 import battle_history as bh
-from history_art import Art, ROOMS, norm
+from history_art import Art, ROOMS
 from floor_review import index_run, match_choices, changes, card_key, inventory
 
 from project_paths import BASE
-FILTERS = [['全部环境', *bh.ENV.values(), '未知'], ['全部开局模式', '自动游玩', '辅助决策', '未知'],
-           ['全部进阶', *(f'A{i}' for i in range(21))], ['全部类型', '随机', '练习', '旧记录'],
-           ['已结算', '所有记录', '击杀心脏', '胜利', '阵亡', '未结算']]
+import decision_stats as ds
+from practice import Notebook
 
 
 class Catalog(Art):
@@ -22,25 +18,14 @@ class Catalog(Art):
     def __init__(self, base):
         path = bh.load(base/'Apotheosis/game.json')['game_jar']
         with zipfile.ZipFile(path) as z:
-            for k in ('cards','relics','events','monsters'):
-                setattr(self, k, json.loads(z.read('localization/zhs/'+k+'.json')))
-            self.portraits = {norm(Path(n).stem):n for n in z.namelist()
-                              if re.match('images/1024Portraits/(red|colorless|curse)/.*png$', n)}
-            self.icons = {norm(Path(n).stem):n for n in z.namelist()
-                          if re.fullmatch('images/relics/[^/]+[.]png', n)}
-            for n in z.namelist():
-                if n.startswith('com/megacrit/cardcrawl/relics/') and n.endswith('.class'):
-                    match = re.search(rb'([a-zA-Z0-9_]+)[.]png', z.read(n))
-                    if match and norm(match[1].decode()) in self.icons:
-                        self.icons[norm(Path(n).stem)] = self.icons[norm(match[1].decode())]
+            self.load_assets(z)
 
     def photo(self, name, *args):
         return name
 
     def item(self, c, relic=False):
         if relic:
-            k = norm({'White Beast Statue':'WhiteBeast','WingedGreaves':'WingBoots'}.get(c['id'], c['id']))
-            path = self.icons.get(k) or self.icons.get(k.removeprefix('the'))
+            path = self.icon_path(c['id'])
             return dict(tip=self.relic(c,path), kind='遗物')
         key = c.get('key') or card_key(c)
         name = self.cards.get(c['id'],{}).get('NAME',c.get('name',c['id'])).rstrip('+')
@@ -136,6 +121,9 @@ class History:
         self.pins = base/'战绩收藏.json'
         self.rows, self.cache = {}, {}
         self.trace_key = None
+        self.decisions = ds.Review()
+        self.book = Notebook(base)
+        self.book_rows = None
 
     def view(self,r):
         if r['key'] not in self.cache:
@@ -145,46 +133,55 @@ class History:
 
     def detail(self,r):
         g,m = self.view(r)
-        return dict(audit=r.get('audit',[]),score=m.get('score'),gold=g.get('gold'),hp=m.get('current_hp_per_floor',[]),
+        self.decisions.load(r.get('folder'))
+        counts = self.decisions.summary(r.get('folder'))
+        return dict(audit=bh.audit(r, counts), decisions=counts['total'], highlights=counts['focus'],
+                    different=counts['different'], merged=counts['merged'], score=m.get('score'),gold=g.get('gold'),hp=m.get('current_hp_per_floor',[]),
                     cap=m.get('max_hp_per_floor',[]),neow=any(c['floor']==0 for c in m.get('card_choices',[])),
                     floors=[self.art.floor_tip(m,i) for i in range(len(m.get('path_per_floor',[])))],
                     deck=self.art.cards_for(g['deck'] or [],{}),
                     relics=[self.art.item(c,True) for c in g['relics'] or []])
 
-    def career(self,rows):
-        done = [r for r in rows if r['status']!='未结算']
-        if not done:
-            return None
-        pairs = [self.view(r) for r in done]
-        games = [g for g,_ in pairs if g['deck']]
-        metrics = [m for _,m in pairs if m]
-        paths = Counter(x for m in metrics for x in m.get('path_per_floor',[]))
-        types = Counter(bh.category(c) for g in games for c in g['deck'])
-        levels = []
-        for a in sorted({r['asc'] for r in done},key=lambda a:-1 if a is None else a,reverse=True):
-            count = Counter(r['status'] for r in done if r['asc']==a)
-            levels.append([f'A{a}',*[count[k] for k in (*bh.WIN,'阵亡')]])
-        def top(key):
-            counts = Counter(n for g in games for n in sorted({v['name'].rstrip('+') for v in g[key] or [] if v.get('rarity')!='BASIC'}))
-            items = []
-            for name,n in counts.most_common(6):
-                obj = next(v for g in games for v in g[key] or [] if v['name'].rstrip('+')==name)
-                items.append(dict(self.art.item(obj,key=='relics'),name=name,count=n))
-            return items
-        return dict(best=max((r['asc'] for r in done if r['status'] in bh.WIN and r['asc'] is not None),default=None),
-                    score=max((m['score'] for m in metrics if 'score' in m),default=None),
-                    floors=sum(r['floor'] or 0 for r in done),coverage=f'{len(metrics)} / {len(done)} 局',
-                    levels=levels,rooms=[paths['E'],paths['$'],sum(m.get('campfire_rested',0) for m in metrics),
-                    sum(m.get('campfire_upgraded',0) for m in metrics)] if metrics else [],
-                    games=len(games),types=[types[t] for t,_,_ in bh.TYPES],cards=top('deck'),relics=top('relics'))
+    def career(self, rows):
+        data = bh.career(rows, self.view, self.decisions)
+        if data:
+            for key in ('cards', 'relics'):
+                for item in data[key]:
+                    item.update(self.art.item(item.pop('obj'), key == 'relics'))
+        return data
 
     def query(self,q):
         op = q['op']
         if op=='refresh':
+            self.book.cache.clear()
             self.rows = {r['key']:r for r in bh.records(self.base)}
             self.cache.clear()
+            self.decisions = ds.Review()
             self.trace_key = None
         key = q.get('key')
+        if op=='practice':
+            record = self.rows.get(key)
+            step = None
+            floor = q.get('floor')
+            if key and not record:
+                raise ValueError('原局已变化，请刷新战绩')
+            if q.get('step'):
+                i = q['step']
+                rows = self.decisions.load(record['folder'])
+                step = ds.bookmark(rows, i)
+                floor = step['floor']
+            if q.get('refresh'):
+                self.book.cache.clear()
+            if not record and (q.get('refresh') or 'tab' not in q or self.book_rows is None):
+                self.book_rows = bh.records(self.base)
+            book = self.book.query(self.book_rows,record,floor,step,q.get('tab',0),
+                                   q.get('selected'),q.get('toggle',False))
+            book.update(key=key, floor=floor, step=q.get('step'))
+            return dict(practice=book)
+        if op=='decisions':
+            rows = self.decisions.load(self.rows[key]['folder'])
+            return dict(decisions=ds.page(rows, q.get('floor'), q.get('focus',0),
+                                          q.get('category'), q.get('offset',0)))
         if op=='open':
             os.startfile(self.rows[key]['folder'] if key else self.base/'Apotheosis/runs/bridge')
             return {}
@@ -193,27 +190,9 @@ class History:
                 self.trace = index_run(self.rows[key]['folder'])
                 self.trace_key = key
             return dict(review=self.art.review(self.view(self.rows[key])[1],self.trace,q['floor']))
-        fav = bh.load(self.pins)
-        if op=='favorite' and key in self.rows:
-            if self.pins.exists() and not fav and json.loads(self.pins.read_bytes())!={}:
-                raise ValueError('收藏文件异常，已保留原文件')
-            if key in fav:
-                del fav[key]
-            else:
-                fav[key]=True
-            tmp = self.pins.with_suffix('.tmp')
-            tmp.write_text(json.dumps(fav),'utf8')
-            tmp.replace(self.pins)
-        filters = q['filters']
-        def matches(r):
-            if q['page']==2 and r['key'] not in fav:
-                return False
-            for j,t in enumerate([r['env'],r['mode'],f"A{r['asc']}",r['kind']]):
-                if filters[j] and FILTERS[j][filters[j]]!=t:
-                    return False
-            return r['status']!='未结算' if not filters[4] else filters[4]==1 or FILTERS[4][filters[4]]==r['status']
-        rows = [r for r in self.rows.values() if matches(r)]
-        data = dict(options=FILTERS,summary=bh.summary(rows),rows=[dict(r,folder=None,fav=r['key'] in fav) for r in rows])
+        fav = (bh.toggle_favorite(self.pins,key) if op=='favorite' and key in self.rows else bh.load(self.pins))
+        rows = list(bh.select(self.rows.values(), q['filters'], fav if q['page']==2 else None))
+        data = dict(options=bh.FILTERS,summary=bh.summary(rows),rows=[dict(r,folder=None,fav=r['key'] in fav) for r in rows])
         if q['page']==1:
             data.update(career=self.career(rows))
         elif rows:
